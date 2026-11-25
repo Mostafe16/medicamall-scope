@@ -128,6 +128,8 @@ public class MainActivity extends Activity {
     private Button exitButton;
     private Button reconnectButton;
     private long lastBackAt = 0;
+    private long backTapStart = 0;
+    private int backTaps = 0;
     private Runnable recordWatchdog;
     private byte[] pressFrame;
     private int pressW, pressH;
@@ -2158,7 +2160,16 @@ public class MainActivity extends Activity {
             return;
         }
         if (BoxMode.homeMode(this)) {
-            toast("الجهاز مخصص للمنظار • للخروج: اضغط «خروج» وادخل كود الفني");
+            // Fallback if «خروج» can't be reached: BACK three times within 3 s opens the PIN pad.
+            long t = SystemClock.uptimeMillis();
+            if (t - backTapStart > 3000) { backTapStart = t; backTaps = 0; }
+            backTaps++;
+            if (backTaps >= 3) {
+                backTaps = 0;
+                BoxMode.askPin(this, this::finish);
+                return;
+            }
+            toast("الجهاز مخصص للمنظار • إعدادات الفني: «خروج» أو رجوع 3 مرات");
             return;
         }
         long now = SystemClock.uptimeMillis();

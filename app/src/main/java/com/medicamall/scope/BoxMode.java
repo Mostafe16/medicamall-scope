@@ -9,10 +9,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
-import android.text.InputType;
 import android.view.View;
 import android.view.Window;
-import android.widget.EditText;
 import android.widget.Toast;
 
 /**
@@ -20,7 +18,7 @@ import android.widget.Toast;
  *  - auto-start after boot (BootReceiver)
  *  - optional "box mode": the app registers as the box's home screen (ScopeHome alias)
  *  - always full screen
- *  - hidden technician menu (long-press «خروج», PIN protected) to get back to Android
+ *  - hidden technician menu («خروج» or BACK x3, PIN pad usable with the remote) to get back to Android
  */
 final class BoxMode {
     private BoxMode() { }
@@ -98,20 +96,137 @@ final class BoxMode {
     // ---------------- technician menu ----------------
 
     static void askPin(Activity a, Runnable onExitApp) {
-        EditText pin = new EditText(a);
-        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        pin.setHint("الكود");
-        new AlertDialog.Builder(a)
-                .setTitle("إعدادات الفني")
-                .setView(pin)
-                .setPositiveButton("دخول", (d, w) -> {
-                    String want = prefs(a).getString(KEY_PIN, DEFAULT_PIN);
-                    if (want.equals(pin.getText().toString().trim())) techMenu(a, onExitApp);
-                    else Toast.makeText(a, "الكود غلط", Toast.LENGTH_SHORT).show();
-                })
+        String want = prefs(a).getString(KEY_PIN, DEFAULT_PIN);
+        pinPad(a, "إعدادات الفني • ادخل الكود", want.length(), entered -> {
+            if (want.equals(entered)) {
+                techMenu(a, onExitApp);
+                return true;
+            }
+            Toast.makeText(a, "الكود غلط", Toast.LENGTH_SHORT).show();
+            return false;
+        });
+    }
+
+    interface PinCallback { boolean onPin(String pin); }
+
+    /**
+     * Remote-friendly PIN pad: on-screen 0-9 keys reachable with the D-pad (no keyboard needed),
+     * plus the remote's own number keys. Submits on ✓, or automatically once autoLen digits
+     * are typed (autoLen &lt;= 0 = only on ✓). Callback returns false to clear and try again.
+     */
+    static void pinPad(Activity a, String title, int autoLen, PinCallback cb) {
+        final StringBuilder entered = new StringBuilder();
+        final float dp = a.getResources().getDisplayMetrics().density;
+
+        android.widget.LinearLayout root = new android.widget.LinearLayout(a);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        root.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), (int) (8 * dp));
+        root.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+
+        final android.widget.TextView dots = new android.widget.TextView(a);
+        dots.setTextSize(28);
+        dots.setGravity(android.view.Gravity.CENTER);
+        dots.setText("– – – –");
+        dots.setPadding(0, 0, 0, (int) (8 * dp));
+        root.addView(dots, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        android.widget.GridLayout grid = new android.widget.GridLayout(a);
+        grid.setColumnCount(3);
+        grid.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        root.addView(grid);
+
+        final AlertDialog dlg = new AlertDialog.Builder(a)
+                .setTitle(title)
+                .setView(root)
                 .setNegativeButton("إلغاء", null)
-                .show();
-        pin.requestFocus();
+                .create();
+
+        final Runnable refresh = () -> {
+            if (entered.length() == 0) { dots.setText("– – – –"); return; }
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < entered.length(); i++) b.append(i == 0 ? "●" : " ●");
+            dots.setText(b.toString());
+        };
+        final Runnable submit = () -> {
+            if (entered.length() == 0) return;
+            String pin = entered.toString();
+            if (cb.onPin(pin)) {
+                dlg.dismiss();
+            } else {
+                entered.setLength(0);
+                refresh.run();
+            }
+        };
+        final java.util.function.Consumer<String> press = k -> {
+            if ("⌫".equals(k)) {
+                if (entered.length() > 0) entered.setLength(entered.length() - 1);
+                refresh.run();
+            } else if ("✓".equals(k)) {
+                submit.run();
+            } else if (entered.length() < 8) {
+                entered.append(k);
+                refresh.run();
+                if (autoLen > 0 && entered.length() == autoLen) submit.run();
+            }
+        };
+
+        String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓"};
+        android.widget.Button first = null;
+        for (String k : keys) {
+            final android.widget.Button btn = new android.widget.Button(a);
+            btn.setText(k);
+            btn.setTextSize(22);
+            btn.setAllCaps(false);
+            btn.setFocusable(true);
+            btn.setTextColor(0xFF116EB5);
+            btn.setBackground(keyBg(false, dp));
+            btn.setOnFocusChangeListener((v, f) -> {
+                btn.setBackground(keyBg(f, dp));
+                btn.setTextColor(f ? 0xFFFFFFFF : 0xFF116EB5);
+            });
+            btn.setOnClickListener(v -> press.accept(k));
+            android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
+            lp.width = (int) (72 * dp);
+            lp.height = (int) (56 * dp);
+            int m = (int) (4 * dp);
+            lp.setMargins(m, m, m, m);
+            grid.addView(btn, lp);
+            if (first == null) first = btn;
+        }
+
+        // remote number keys / delete work wherever the focus is
+        dlg.setOnKeyListener((d, keyCode, ev) -> {
+            if (ev.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
+            if (keyCode >= android.view.KeyEvent.KEYCODE_0 && keyCode <= android.view.KeyEvent.KEYCODE_9) {
+                press.accept(String.valueOf(keyCode - android.view.KeyEvent.KEYCODE_0));
+                return true;
+            }
+            if (keyCode >= android.view.KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= android.view.KeyEvent.KEYCODE_NUMPAD_9) {
+                press.accept(String.valueOf(keyCode - android.view.KeyEvent.KEYCODE_NUMPAD_0));
+                return true;
+            }
+            if (keyCode == android.view.KeyEvent.KEYCODE_DEL) {
+                press.accept("⌫");
+                return true;
+            }
+            return false;
+        });
+
+        final android.widget.Button focusFirst = first;
+        dlg.setOnShowListener(d -> {
+            if (focusFirst != null) focusFirst.requestFocus();
+        });
+        dlg.show();
+    }
+
+    private static android.graphics.drawable.GradientDrawable keyBg(boolean focused, float dp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setCornerRadius(12 * dp);
+        g.setColor(focused ? 0xFF116EB5 : 0xFFEAF3FB);
+        g.setStroke((int) (2 * dp), 0xFF116EB5);
+        return g;
     }
 
     private static void techMenu(Activity a, Runnable onExitApp) {
@@ -166,20 +281,12 @@ final class BoxMode {
     }
 
     private static void changePin(Activity a) {
-        EditText pin = new EditText(a);
-        pin.setInputType(InputType.TYPE_CLASS_NUMBER);
-        pin.setHint("كود جديد (4 أرقام أو أكتر)");
-        new AlertDialog.Builder(a)
-                .setTitle("تغيير كود الفني")
-                .setView(pin)
-                .setPositiveButton("حفظ", (d, w) -> {
-                    String p = pin.getText().toString().trim();
-                    if (p.length() < 4) { toast(a, "الكود لازم 4 أرقام على الأقل"); return; }
-                    prefs(a).edit().putString(KEY_PIN, p).apply();
-                    toast(a, "اتحفظ الكود الجديد");
-                })
-                .setNegativeButton("إلغاء", null)
-                .show();
+        pinPad(a, "كود جديد (4 أرقام أو أكتر) ثم ✓", 0, p -> {
+            if (p.length() < 4) { toast(a, "الكود لازم 4 أرقام على الأقل"); return false; }
+            prefs(a).edit().putString(KEY_PIN, p).apply();
+            toast(a, "اتحفظ الكود الجديد");
+            return true;
+        });
     }
 
     private static void openHomeChooser(Activity a) {
