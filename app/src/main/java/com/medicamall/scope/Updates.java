@@ -129,7 +129,18 @@ public class Updates {
         } catch (Exception e) { return Long.MAX_VALUE; }
     }
 
+    private static long lastCheck = 0;
+
+    /** Same check, at most every 10 minutes (called whenever a screen comes to the front). */
+    static void checkAppSoon(Activity a) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (lastCheck != 0 && now - lastCheck < 10 * 60 * 1000) return;
+        lastCheck = now;
+        checkApp(a);
+    }
+
     static void checkApp(Activity a) {
+        lastCheck = android.os.SystemClock.uptimeMillis();
         new Thread(() -> {
             try {
                 JSONObject j = new JSONObject(new String(get(versionUrl(a) + "?t=" + System.currentTimeMillis()), StandardCharsets.UTF_8));

@@ -2188,6 +2188,7 @@ public class MainActivity extends Activity {
         super.onResume();
         BoxMode.immersive(this);
         Updates.onResume(this);
+        ui.postDelayed(() -> { if (!isFinishing()) Updates.checkAppSoon(MainActivity.this); }, 6000);
         BoxMode.ensureDefaultHome(this);
     }
 

@@ -233,6 +233,8 @@ public class HomeActivity extends Activity {
         super.onResume();
         BoxMode.immersive(this);
         BoxMode.ensureDefaultHome(this);
+        Updates.onResume(this);
+        ui.postDelayed(() -> { if (!isFinishing()) Updates.checkAppSoon(HomeActivity.this); }, 4000);
         if (splash == null && tile != null) tile.requestFocus();
     }
 
