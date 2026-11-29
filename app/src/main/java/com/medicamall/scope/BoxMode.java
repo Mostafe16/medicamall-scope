@@ -28,6 +28,7 @@ final class BoxMode {
     static final String KEY_PIN = "tech_pin";
     static final String DEFAULT_PIN = "2580";
     static final String HOME_ALIAS = "com.medicamall.scope.ScopeHome";
+    static final String RESET_ALIAS = "com.medicamall.scope.ScopeHomeReset";
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -67,8 +68,52 @@ final class BoxMode {
     static void ensureDefaultHome(Activity a) {
         if (homeAskedThisRun || !homeMode(a) || isDefaultHome(a)) return;
         homeAskedThisRun = true;
-        toast(a, "اختار «Medica Mall» ثم «دايماً» علشان الجهاز يفتح عليها على طول");
-        openHomeChooser(a);
+        makeDefaultHome(a);
+    }
+
+
+    /**
+     * Makes Android ask again which home screen to use. Plain HOME goes straight to the old launcher
+     * once it was picked with «Always»; briefly adding a second Medica Mall home entry resets that choice.
+     */
+    static void makeDefaultHome(Activity a) {
+        if (isDefaultHome(a)) { toast(a, "Medica Mall هي الشاشة الرئيسية بالفعل"); return; }
+        toast(a, "اختار «Medica Mall» ثم «دايماً / Always» علشان الجهاز يفتح عليها على طول");
+        PackageManager pm = a.getPackageManager();
+        ComponentName reset = new ComponentName(a, RESET_ALIAS);
+        try {
+            pm.setComponentEnabledSetting(reset, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+            pm.setComponentEnabledSetting(reset, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        } catch (Throwable ignored) { }
+        Intent home = new Intent(Intent.ACTION_MAIN);
+        home.addCategory(Intent.CATEGORY_HOME);
+        if (!safeStart(a, home)) openHomeChooser(a);
+    }
+
+    /** Android 10+: an app may open itself after boot only with «display over other apps». */
+    static boolean canOpenAfterBoot(Context c) {
+        return Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(c);
+    }
+
+    private static boolean overlayAskedThisRun = false;
+
+    static void ensureOpenAfterBoot(Activity a) {
+        if (overlayAskedThisRun || !autoStart(a) || isDefaultHome(a) || canOpenAfterBoot(a) || a.isFinishing()) return;
+        overlayAskedThisRun = true;
+        new AlertDialog.Builder(a)
+                .setTitle("علشان الجهاز يفتح على Medica Mall لوحده")
+                .setMessage("في الشاشة الجاية فعّل «الظهور فوق التطبيقات / Display over other apps» لـ Medica Mall، وبعدين ارجع بزرار الرجوع.")
+                .setPositiveButton("تمام", (d, w) -> openOverlaySettings(a))
+                .setNegativeButton("بعدين", null)
+                .show();
+    }
+
+    static void openOverlaySettings(Activity a) {
+        if (Build.VERSION.SDK_INT < 23) return;
+        if (safeStart(a, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:" + a.getPackageName())))) return;
+        if (!safeStart(a, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)))
+            toast(a, "الجهاز ده مفيهوش الإعداد ده • استخدم «اجعل Medica Mall الشاشة الرئيسية»");
     }
 
     static void setHomeMode(Context c, boolean on) {
@@ -241,6 +286,15 @@ final class BoxMode {
         final java.util.List<String> labels = new java.util.ArrayList<>();
         final java.util.List<Runnable> actions = new java.util.ArrayList<>();
 
+        if (home && !isDefaultHome(a)) {
+            labels.add("⭐ اجعل Medica Mall الشاشة الرئيسية للجهاز");
+            actions.add(() -> makeDefaultHome(a));
+        }
+        if (auto && !canOpenAfterBoot(a)) {
+            labels.add("⭐ اسمح لـ Medica Mall تفتح لوحدها بعد التشغيل");
+            actions.add(() -> openOverlaySettings(a));
+        }
+
         labels.add("فتح شاشة الجهاز الأصلية (مؤقتاً)");
         actions.add(() -> {
             if (!openOtherLauncher(a)) toast(a, "مفيش شاشة رئيسية تانية على الجهاز");
@@ -271,8 +325,7 @@ final class BoxMode {
             actions.add(() -> {
                 setHomeMode(a, true);
                 homeAskedThisRun = false;
-                toast(a, "اضغط HOME واختار «Medica Mall» ثم «دايماً»");
-                goHome(a);
+                makeDefaultHome(a);
             });
         }
 

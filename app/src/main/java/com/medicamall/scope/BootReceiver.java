@@ -14,14 +14,14 @@ public class BootReceiver extends BroadcastReceiver {
                 && !"android.intent.action.QUICKBOOT_POWERON".equals(a)
                 && !"com.htc.intent.action.QUICKBOOT_POWERON".equals(a)) return;
         if (!BoxMode.autoStart(c)) return;
-        // In box (home-screen) mode Android opens us itself; no need to start twice.
-        if (BoxMode.homeMode(c)) return;
+        // Already the box's home screen: Android opens us itself.
+        if (BoxMode.homeMode(c) && BoxMode.isDefaultHome(c)) return;
         try {
-            Intent open = new Intent(c, MainActivity.class);
+            Intent open = new Intent(c, BoxMode.homeMode(c) ? HomeActivity.class : MainActivity.class);
             open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             c.startActivity(open);
         } catch (Throwable ignored) {
-            // Android 10+ may block a background start; box mode covers those devices.
+            // Android 10+ blocks this unless «display over other apps» is allowed (asked from the app).
         }
     }
 }
