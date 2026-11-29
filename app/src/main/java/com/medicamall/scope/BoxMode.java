@@ -67,7 +67,7 @@ final class BoxMode {
     static void ensureDefaultHome(Activity a) {
         if (homeAskedThisRun || !homeMode(a) || isDefaultHome(a)) return;
         homeAskedThisRun = true;
-        toast(a, "اختار «Medica Mall Scope TV» ثم «دايماً» علشان الجهاز يفتح عليها على طول");
+        toast(a, "اختار «Medica Mall» ثم «دايماً» علشان الجهاز يفتح عليها على طول");
         openHomeChooser(a);
     }
 
@@ -229,55 +229,107 @@ final class BoxMode {
         return g;
     }
 
+    /** Opens the technician menu without asking for the PIN (caller already checked it). */
+    static void techMenuDirect(Activity a, Runnable onExitApp) {
+        techMenu(a, onExitApp);
+    }
+
     private static void techMenu(Activity a, Runnable onExitApp) {
-        boolean auto = autoStart(a);
-        boolean home = homeMode(a);
-        String[] items = {
-                (auto ? "✅ " : "⬜ ") + "يفتح لوحده بعد تشغيل الجهاز",
-                (home ? "✅ " : "⬜ ") + "وضع الجهاز المخصص (شاشة رئيسية)",
-                "اختيار الشاشة الرئيسية للجهاز",
-                "إعدادات أندرويد",
-                "تغيير كود الفني",
-                "خروج من البرنامج",
-        };
+        if (a.isFinishing()) return;
+        final boolean auto = autoStart(a);
+        final boolean home = homeMode(a);
+        final java.util.List<String> labels = new java.util.ArrayList<>();
+        final java.util.List<Runnable> actions = new java.util.ArrayList<>();
+
+        labels.add("فتح شاشة الجهاز الأصلية (مؤقتاً)");
+        actions.add(() -> {
+            if (!openOtherLauncher(a)) toast(a, "مفيش شاشة رئيسية تانية على الجهاز");
+        });
+
+        labels.add("إعدادات أندرويد (واي فاي، الصوت، …)");
+        actions.add(() -> {
+            if (!openAndroidSettings(a)) toast(a, "مش لاقي إعدادات الجهاز");
+        });
+
+        labels.add((auto ? "✅ " : "⬜ ") + "يفتح لوحده بعد تشغيل الجهاز");
+        actions.add(() -> {
+            setAutoStart(a, !auto);
+            toast(a, !auto ? "هيفتح لوحده بعد التشغيل" : "اتلغى الفتح التلقائي");
+            techMenu(a, onExitApp);
+        });
+
+        if (home) {
+            labels.add("⛔ إلغاء وضع Medica Mall (رجوع لواجهة الجهاز العادية)");
+            actions.add(() -> {
+                setHomeMode(a, false);
+                toast(a, "اتلغى وضع Medica Mall • لو الجهاز سأل، اختار الواجهة الأصلية ثم «دايماً»");
+                if (!openOtherLauncher(a)) openHomeChooser(a);
+                if (!(a instanceof MainActivity)) a.finish();
+            });
+        } else {
+            labels.add("✅ تشغيل وضع Medica Mall (الجهاز يفتح على اللوجو والأيقونة)");
+            actions.add(() -> {
+                setHomeMode(a, true);
+                homeAskedThisRun = false;
+                toast(a, "اضغط HOME واختار «Medica Mall» ثم «دايماً»");
+                goHome(a);
+            });
+        }
+
+        labels.add("تغيير كود الفني");
+        actions.add(() -> changePin(a));
+
+        if (onExitApp != null) {
+            labels.add("قفل شاشة المنظار");
+            actions.add(onExitApp);
+        }
+
         new AlertDialog.Builder(a)
-                .setTitle("إعدادات الفني • Scope TV")
-                .setItems(items, (d, which) -> {
-                    switch (which) {
-                        case 0:
-                            setAutoStart(a, !auto);
-                            toast(a, !auto ? "هيفتح لوحده بعد التشغيل" : "اتلغى الفتح التلقائي");
-                            techMenu(a, onExitApp);
-                            break;
-                        case 1:
-                            setHomeMode(a, !home);
-                            if (!home) {
-                                toast(a, "اضغط HOME واختار «Medica Mall Scope TV» ثم «دايماً»");
-                                openHomeChooser(a);
-                            } else {
-                                toast(a, "اتلغى وضع الجهاز المخصص • اضغط HOME واختار الواجهة الأصلية");
-                                openHomeChooser(a);
-                            }
-                            break;
-                        case 2:
-                            openHomeChooser(a);
-                            break;
-                        case 3:
-                            safeStart(a, new Intent(Settings.ACTION_SETTINGS));
-                            break;
-                        case 4:
-                            changePin(a);
-                            break;
-                        default:
-                            if (homeMode(a)) {
-                                toast(a, "وضع الجهاز المخصص شغال • البرنامج هيرجع لوحده. اقفل الوضع الأول");
-                            } else if (onExitApp != null) {
-                                onExitApp.run();
-                            }
-                    }
+                .setTitle("إعدادات الفني • Medica Mall")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    d.dismiss();
+                    // run after the list closes so a new screen / dialog is not swallowed
+                    a.getWindow().getDecorView().post(actions.get(which));
                 })
                 .setNegativeButton("رجوع", null)
                 .show();
+    }
+
+    /** Starts the box's original launcher directly (works even where the home chooser does not). */
+    static boolean openOtherLauncher(Activity a) {
+        Intent home = new Intent(Intent.ACTION_MAIN);
+        home.addCategory(Intent.CATEGORY_HOME);
+        java.util.List<android.content.pm.ResolveInfo> all =
+                a.getPackageManager().queryIntentActivities(home, 0);
+        android.content.pm.ResolveInfo best = null;
+        for (android.content.pm.ResolveInfo ri : all) {
+            if (ri.activityInfo == null || a.getPackageName().equals(ri.activityInfo.packageName)) continue;
+            String pkg = ri.activityInfo.packageName;
+            if (pkg.contains("fallback")) { if (best == null) best = ri; continue; }
+            best = ri;
+            break;
+        }
+        if (best == null) return false;
+        Intent i = new Intent(Intent.ACTION_MAIN);
+        i.addCategory(Intent.CATEGORY_HOME);
+        i.setClassName(best.activityInfo.packageName, best.activityInfo.name);
+        return safeStart(a, i);
+    }
+
+    static boolean openAndroidSettings(Activity a) {
+        if (safeStart(a, new Intent(Settings.ACTION_SETTINGS))) return true;
+        String[] pkgs = {"com.android.tv.settings", "com.droidlogic.tvsettings", "com.android.settings"};
+        for (String p : pkgs) {
+            Intent i = a.getPackageManager().getLaunchIntentForPackage(p);
+            if (i != null && safeStart(a, i)) return true;
+        }
+        return false;
+    }
+
+    private static void goHome(Activity a) {
+        Intent i = new Intent(Intent.ACTION_MAIN);
+        i.addCategory(Intent.CATEGORY_HOME);
+        safeStart(a, i);
     }
 
     private static void changePin(Activity a) {

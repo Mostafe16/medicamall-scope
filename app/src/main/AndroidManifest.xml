@@ -41,11 +41,25 @@
                 android:resource="@xml/mm_usb_filter" />
         </activity>
 
-        <!-- Dedicated device mode (from Scope Box). ON by default so the box boots straight into
-             the Medica Mall screen; the technician menu (PIN) can switch it off. -->
+        <!-- Medica Mall home screen: logo on start-up, then one icon only (Medica Mall Scope). -->
+        <activity
+            android:name=".HomeActivity"
+            android:exported="false"
+            android:label="Medica Mall"
+            android:theme="@style/MMHome"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.medicamall.scope.home"
+            android:stateNotNeeded="true"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+
+        <!-- Dedicated device mode. ON by default so the box boots into the Medica Mall home screen;
+             the technician menu (PIN) can switch it off. -->
         <activity-alias
             android:name=".ScopeHome"
-            android:targetActivity=".MainActivity"
+            android:targetActivity=".HomeActivity"
+            android:label="Medica Mall"
             android:enabled="true"
             android:exported="true">
             <intent-filter>

@@ -1186,16 +1186,13 @@ public class MainActivity extends Activity {
             toast("وقّف تسجيل الفيديو الأول (ضغطتين على زر المنظار)");
             return;
         }
-        if (BoxMode.homeMode(this)) {
-            // Many TV-box remotes never send a long-press, so in dedicated mode a normal
-            // press on «خروج» goes straight to the PIN-protected technician menu.
-            BoxMode.askPin(this, this::finish);
-            return;
-        }
+        boolean home = BoxMode.homeMode(this);
         new AlertDialog.Builder(this)
-                .setTitle("الخروج من البرنامج؟")
+                .setTitle(home ? "الرجوع للشاشة الرئيسية؟" : "الخروج من البرنامج؟")
                 .setMessage("المرضى والصور محفوظين على الجهاز.")
-                .setPositiveButton("خروج", (d, w) -> finish())
+                .setPositiveButton(home ? "رجوع" : "خروج", (d, w) -> finish())
+                .setNeutralButton("إعدادات الفني", (d, w) ->
+                        ui.post(() -> BoxMode.askPin(MainActivity.this, MainActivity.this::finish)))
                 .setNegativeButton("إلغاء", null)
                 .show();
     }
@@ -2159,26 +2156,13 @@ public class MainActivity extends Activity {
             toast("وقّف تسجيل الفيديو الأول (ضغطتين على زر المنظار)");
             return;
         }
-        if (BoxMode.homeMode(this)) {
-            // Fallback if «خروج» can't be reached: BACK three times within 3 s opens the PIN pad.
-            long t = SystemClock.uptimeMillis();
-            if (t - backTapStart > 3000) { backTapStart = t; backTaps = 0; }
-            backTaps++;
-            if (backTaps >= 3) {
-                backTaps = 0;
-                BoxMode.askPin(this, this::finish);
-                return;
-            }
-            toast("الجهاز مخصص للمنظار • إعدادات الفني: «خروج» أو رجوع 3 مرات");
-            return;
-        }
         long now = SystemClock.uptimeMillis();
         if (now - lastBackAt < 2000) {
             super.onBackPressed();
             return;
         }
         lastBackAt = now;
-        toast("اضغط رجوع مرة تانية للخروج");
+        toast(BoxMode.homeMode(this) ? "اضغط رجوع مرة تانية للرجوع للشاشة الرئيسية" : "اضغط رجوع مرة تانية للخروج");
     }
 
     @Override
