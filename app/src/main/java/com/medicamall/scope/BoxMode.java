@@ -286,10 +286,18 @@ final class BoxMode {
         final java.util.List<String> labels = new java.util.ArrayList<>();
         final java.util.List<Runnable> actions = new java.util.ArrayList<>();
 
-        if (home && !isDefaultHome(a)) {
-            labels.add("⭐ اجعل Medica Mall الشاشة الرئيسية للجهاز");
+        if (home) {
+            boolean def = isDefaultHome(a);
+            labels.add((def ? "✅ " : "⭐ ") + "اجعل Medica Mall الشاشة الرئيسية للجهاز"
+                    + (def ? " (متظبطة)" : ""));
             actions.add(() -> makeDefaultHome(a));
         }
+        labels.add("عرض شاشة Medica Mall الرئيسية (اللوجو والأيقونة)");
+        actions.add(() -> {
+            Intent h = new Intent(a, HomeActivity.class);
+            h.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            safeStart(a, h);
+        });
         if (auto && !canOpenAfterBoot(a)) {
             labels.add("⭐ اسمح لـ Medica Mall تفتح لوحدها بعد التشغيل");
             actions.add(() -> openOverlaySettings(a));
@@ -338,7 +346,7 @@ final class BoxMode {
         }
 
         new AlertDialog.Builder(a)
-                .setTitle("إعدادات الفني • Medica Mall")
+                .setTitle("إعدادات الفني • Medica Mall • نسخة " + Updates.currentVersion(a))
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     d.dismiss();
                     // run after the list closes so a new screen / dialog is not swallowed
