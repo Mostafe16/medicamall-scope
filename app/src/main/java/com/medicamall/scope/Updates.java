@@ -158,7 +158,7 @@ public class Updates {
                 .setTitle("فيه تحديث للأبلكيشن")
                 .setMessage("نسخة جديدة من Medica Mall Scope متاحة.\nالمرضى والصور مش هيتمسحوا.")
                 .setPositiveButton("تحديث", (d, w) -> download(a, apk))
-                .setNegativeButton("بعدين", null)
+                .setNegativeButton("بعدين", (d, w) -> dialogShown = false)
                 .show();
     }
 
