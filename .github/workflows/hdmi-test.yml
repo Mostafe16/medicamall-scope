@@ -1,0 +1,70 @@
+name: Build HDMI big-screen (test APK)
+
+# Side-by-side test copy of the Android app with the HDMI big-screen picture.
+# Production (`app` release, main) is never touched: own package, own data, own pre-release `hdmi-test`.
+# Manual run only until the big-screen code is ready (re-add a push trigger then).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hdmi-test
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      MM_VARIANT: hdmi
+      # Exam screen source: the web/index.html on main.
+      WEB_URL: 'https://raw.githubusercontent.com/Mostafe16/medicamall-scope/main/web/index.html'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Get previous production APK (fallback if the site is unreachable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download app -p MedicaMall-Scope.apk -O /tmp/prev.apk || true
+
+      - name: Pull exam screen
+        run: python3 tools/prepare_web.py
+
+      - name: Build APK
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > /tmp/release.jks; export KS_FILE=/tmp/release.jks; else echo "::warning::Release signing secret unavailable; using debug signing."; fi
+          gradle assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk MedicaMall-Scope-HDMI.apk
+          echo "{\"versionCode\": ${GITHUB_RUN_NUMBER}, \"url\": \"https://github.com/${GITHUB_REPOSITORY}/releases/download/hdmi-test/MedicaMall-Scope-HDMI.apk\"}" > version.json
+          cat version.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MedicaMall-Scope-HDMI
+          path: MedicaMall-Scope-HDMI.apk
+
+      - name: Publish isolated pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view hdmi-test >/dev/null 2>&1; then
+            gh release upload hdmi-test MedicaMall-Scope-HDMI.apk version.json --clobber
+          else
+            gh release create hdmi-test MedicaMall-Scope-HDMI.apk version.json \
+              --title "Medica Mall Scope - HDMI big screen (Test)" \
+              --notes "Big-screen test: when an HDMI screen is connected it shows only the scope picture, full screen. Installs next to the production app with its own data; production users are not affected." \
+              --prerelease --latest=false --target "${GITHUB_SHA}"
+          fi
