@@ -79,20 +79,11 @@ public class HomeActivity extends Activity {
         v.setClickable(true);
 
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.mipmap.ic_launcher);
+        logo.setImageResource(R.drawable.mm_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int size = Math.min(getResources().getDisplayMetrics().widthPixels,
-                getResources().getDisplayMetrics().heightPixels) * 55 / 100;
+                getResources().getDisplayMetrics().heightPixels) * 62 / 100;
         v.addView(logo, new LinearLayout.LayoutParams(size, size));
-
-        TextView name = new TextView(this);
-        name.setText("Medica Mall");
-        name.setTextSize(30);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        name.setTextColor(0xFF116EB5);
-        name.setGravity(Gravity.CENTER);
-        name.setPadding(0, dp(12), 0, 0);
-        v.addView(name);
 
         logo.setAlpha(0f);
         logo.setScaleX(0.85f);
@@ -124,7 +115,7 @@ public class HomeActivity extends Activity {
         tile.setBackground(tileBg(false));
 
         ImageView icon = new ImageView(this);
-        icon.setImageResource(R.mipmap.ic_launcher);
+        icon.setImageResource(R.drawable.mm_logo);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         tile.addView(icon, new LinearLayout.LayoutParams(dp(150), dp(150)));
 
