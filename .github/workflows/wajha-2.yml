@@ -50,7 +50,7 @@ jobs:
           if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > /tmp/release.jks; export KS_FILE=/tmp/release.jks; else echo "::warning::Release signing secret unavailable; using debug signing."; fi
           gradle assembleRelease --no-daemon --stacktrace
           cp app/build/outputs/apk/release/app-release.apk MedicaMall-Scope-Wajha2.apk
-          echo "{\"versionCode\": ${GITHUB_RUN_NUMBER}, \"url\": \"https://github.com/${GITHUB_REPOSITORY}/releases/download/wajha-2/MedicaMall-Scope-Wajha2.apk\"}" > version.json
+          echo "{\"versionCode\": $((GITHUB_RUN_NUMBER + 100)), \"url\": \"https://github.com/${GITHUB_REPOSITORY}/releases/download/wajha-2/MedicaMall-Scope-Wajha2.apk\"}" > version.json
           cat version.json
 
       - uses: actions/upload-artifact@v4
