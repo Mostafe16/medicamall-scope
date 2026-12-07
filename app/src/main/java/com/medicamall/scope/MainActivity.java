@@ -249,13 +249,18 @@ public class MainActivity extends Activity {
                 || z.type == UVCCamera.FRAME_FORMAT_MJPEG;
     }
 
+    /** 32-bit-only devices (e.g. Unisoc SC7731E tablets) get a lighter live picture. */
+    private static final boolean WEAK_DEVICE = android.os.Build.SUPPORTED_64_BIT_ABIS.length == 0;
+
     private Size pickSize() {
         List<Size> list = null;
         try { list = cam.getSupportedSizeList(); } catch (Throwable ignored) { }
         if (list == null || list.isEmpty()) return null;
+        // Weak (32-bit) tablets can't decode + re-encode 1080p fast enough: cap the live picture at 720p there.
+        int maxPx = WEAK_DEVICE ? 1280 * 720 : 1920 * 1080;
         Size best = null;
-        for (Size z : list) {                     // largest MJPEG up to 1080p
-            if (!isMjpeg(z) || z.width * z.height > 1920 * 1080) continue;
+        for (Size z : list) {                     // largest MJPEG up to the cap
+            if (!isMjpeg(z) || z.width * z.height > maxPx) continue;
             if (best == null || z.width * z.height > best.width * best.height) best = z;
         }
         if (best == null) {
@@ -394,7 +399,7 @@ public class MainActivity extends Activity {
         try {
             YuvImage yi = new YuvImage(work, ImageFormat.NV21, w, h, null);
             ByteArrayOutputStream bos = new ByteArrayOutputStream(w * h / 4);
-            yi.compressToJpeg(new Rect(0, 0, w, h), 88, bos);
+            yi.compressToJpeg(new Rect(0, 0, w, h), WEAK_DEVICE ? 80 : 88, bos);
             Map<String, String> hd = new HashMap<>();
             hd.put("Cache-Control", "no-store");
             hd.put("Access-Control-Allow-Origin", "*");
