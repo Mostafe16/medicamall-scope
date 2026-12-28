@@ -623,6 +623,16 @@
       return JSON.stringify(qrState());
     } catch (x) { return '{}'; }
   };
+  /* The box's own scope screen has a native QR button: build the payload here and let Android show the code. */
+  window.__mmQrNative = async function () {
+    try {
+      var p = pageReady() ? qrCurrent() : null;
+      var r = JSON.parse(N.qrOpen(JSON.stringify(await qrPayload(p))));
+      qrPid = p ? p.id : null;
+      r.name = p ? (p.name || '') : '';
+      N.qrShow(JSON.stringify(r));
+    } catch (e) { try { N.qrShow('{"ok":false}'); } catch (x) {} }
+  };
   var addQrButton = function () {
     if (document.getElementById('mmQrBtn')) return;
     var snap = document.getElementById('btnSnap');

@@ -120,6 +120,8 @@ public class MainActivity extends Activity {
     private Runnable recordingTicker;
     private View captureFlash;
     private LinearLayout tvControls;
+    private Button qrButton;
+    private AlertDialog qrDialog;
     private Button retryButton;
     private Button screenButton;
     private Button wifiButton;
@@ -1123,29 +1125,30 @@ public class MainActivity extends Activity {
             return true;
         });
 
-        // Arabic reading order: the first button (المرضى) sits on the right.
-        tvControls.addView(exitButton);
-        tvControls.addView(reconnectButton);
-        tvControls.addView(wifiButton);
-        tvControls.addView(rotateButton);
-        tvControls.addView(lastPhotoButton);
-        tvControls.addView(screenButton);
+        // The box shows ONE button under the scope picture: it opens the QR, and everything else
+        // (photo, video, rotate, patients screen, Wi-Fi, reconnect, picture tools) is on the doctor's phone.
+        // The other buttons stay as objects because the rest of the screen still updates them.
+        qrButton = makeTvButton("📱 التحكم وملف المريض من الموبايل (QR)");
+        qrButton.setTextSize(19);
+        qrButton.setTag("qr");
+        styleTvButton(qrButton, false);
+        qrButton.setOnClickListener(v -> openNativeQr());
+        qrButton.setOnLongClickListener(v -> {   // technician menu (long-press OK)
+            BoxMode.askPin(MainActivity.this, MainActivity.this::finish);
+            return true;
+        });
+        qrButton.setId(View.generateViewId());
+        qrButton.setNextFocusLeftId(qrButton.getId());
+        qrButton.setNextFocusRightId(qrButton.getId());
+        qrButton.setNextFocusUpId(qrButton.getId());
+        qrButton.setNextFocusDownId(qrButton.getId());
+        tvControls.addView(qrButton);
 
         FrameLayout.LayoutParams controlsLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, dp(72), Gravity.BOTTOM);
         root.addView(tvControls, controlsLp);
 
-        Button[] order = { screenButton, lastPhotoButton, rotateButton, wifiButton, reconnectButton, exitButton };
-        for (Button b : order) b.setId(View.generateViewId());
-        for (int i = 0; i < order.length; i++) {
-            // visual order is right-to-left, so "left" moves to the next button
-            order[i].setNextFocusLeftId(order[Math.min(i + 1, order.length - 1)].getId());
-            order[i].setNextFocusRightId(order[Math.max(i - 1, 0)].getId());
-            order[i].setNextFocusUpId(order[i].getId());
-            order[i].setNextFocusDownId(order[i].getId());
-        }
-
-        ui.postDelayed(() -> screenButton.requestFocus(), 350);
+        ui.postDelayed(() -> qrButton.requestFocus(), 350);
     }
 
     private Button makeTvButton(String label) {
@@ -1176,12 +1179,107 @@ public class MainActivity extends Activity {
         if (focused) {
             b.setBackground(pill(0xFFFFC233, 0xFFFFFFFF));
             b.setTextColor(0xFF0A3F7D);
+        } else if ("qr".equals(b.getTag())) {
+            b.setBackground(pill(0xFFFFC233, 0));
+            b.setTextColor(0xFF0A3F7D);
         } else if (exit) {
             b.setBackground(pill(0xFF2A3038, 0xFFC62828));
             b.setTextColor(0xFFFFB4B4);
         } else {
             b.setBackground(pill(0xFF116EB5, 0));
             b.setTextColor(Color.WHITE);
+        }
+    }
+
+    /** The web page builds the patient payload (it owns the patient records) and calls qrShow back. */
+    private void openNativeQr() {
+        if (web == null) return;
+        web.evaluateJavascript("window.__mmQrNative?(window.__mmQrNative(),1):0", v -> {
+            if (!"1".equals(v)) toast("استنى لحد ما البرنامج يحمّل وجرّب تاني");
+        });
+    }
+
+    private void showNativeQr(String json) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            if (qrDialog != null && qrDialog.isShowing()) qrDialog.dismiss();
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            box.setPadding(dp(20), dp(16), dp(20), dp(8));
+            box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            TextView t = new TextView(this);
+            t.setTextSize(17);
+            t.setTextColor(0xFF14324F);
+            if (!o.optBoolean("ok")) {
+                t.setText("noip".equals(o.optString("err"))
+                        ? "البوكس مش متوصل بشبكة واي فاي أو كابل نت."
+                        : "مقدرتش أشغّل الرابط. جرّب تاني.");
+                box.addView(t);
+            } else {
+                String qr = o.optString("qr");
+                byte[] png = android.util.Base64.decode(qr.substring(qr.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                ImageView iv = new ImageView(this);
+                iv.setImageBitmap(BitmapFactory.decodeByteArray(png, 0, png.length));
+                int side = Math.min(dp(300), (int) (getResources().getDisplayMetrics().heightPixels * 0.55f));
+                box.addView(iv, new LinearLayout.LayoutParams(side, side));
+                String name = o.optString("name");
+                t.setText((name.isEmpty() ? "📱 التحكم من الموبايل" : "📱 " + name) + "\n\n"
+                        + "1. وصّل الموبايل بنفس الواي فاي بتاع البوكس.\n"
+                        + "2. افتح الكاميرا وصوّر الكود.\n"
+                        + "3. من الموبايل: صوّر، وسجّل فيديو، ودوّر الصورة، وافتح شاشة المرضى.\n"
+                        + (name.isEmpty() ? "4. افتح جلسة مريض لو عايز ملفه يظهر على الموبايل.\n"
+                                          : "4. وكمان صور المريض وبياناته والتشخيص والإمضاء.\n")
+                        + "\n" + o.optString("url") + "\n"
+                        + "الرابط بيقفل لوحده لو فضل نص ساعة من غير استخدام.");
+                LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                tl.setMarginStart(dp(20));
+                box.addView(t, tl);
+            }
+            qrDialog = new AlertDialog.Builder(this)
+                    .setView(box)
+                    .setPositiveButton("رجوع", null)
+                    .setNegativeButton("قفل الرابط", (d, w) -> { stopQr(); toast("الرابط اتقفل على الموبايل"); })
+                    .setNeutralButton("خروج", (d, w) -> confirmExit())
+                    .create();
+            qrDialog.show();
+        } catch (Exception e) {
+            toast("حصلت مشكلة في الـ QR. جرّب تاني.");
+        }
+    }
+
+    private void stopQr() {
+        if (qrServer != null) { qrServer.stopServer(); qrServer = null; }
+    }
+
+    /** Phone commands that belong to the box's own scope picture (not the web exam screen). */
+    private String nativeCmd(String id) {
+        switch (id) {
+            case "btnSnap":
+                if (showWebScreen) return null;
+                synchronized (frameLock) { pressFrame = null; }
+                captureStillPhoto();
+                return "";
+            case "btnRec":
+                if (showWebScreen) return null;
+                toggleVideoRecording();
+                return "";
+            case "btnRotate":
+                if (showWebScreen) return null;
+                rotatePreview();
+                return "";
+            case "n:screen":
+                toggleScreenMode();
+                return "";
+            case "n:reconnect":
+                if (videoRecording || videoTransition) toast("وقّف تسجيل الفيديو الأول");
+                else reconnectScope();
+                return "";
+            case "n:wifi":
+                toggleWifiStream();
+                return "";
+            default:
+                return null;
         }
     }
 
@@ -1333,7 +1431,7 @@ public class MainActivity extends Activity {
             web.clearFocus();
             web.setFocusable(false);
             web.setFocusableInTouchMode(false);
-            if (screenButton != null) screenButton.requestFocus();
+            if (qrButton != null) qrButton.requestFocus();
             updateTvStatus(camOpen
                     ? "صورة المنظار • " + (currentQualityMode.isEmpty()
                     ? (fw + "×" + fh) : currentQualityMode)
@@ -2148,10 +2246,15 @@ public class MainActivity extends Activity {
                         }
                         @Override public String onCmd(String data) {
                             final String[] res = { "{}" };
+                            final boolean[] nat = { false };
                             final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
                             ui.post(() -> {
                                 if (web == null) { done.countDown(); return; }
-                                web.evaluateJavascript("window.__mmQrCmd?window.__mmQrCmd(" + org.json.JSONObject.quote(data) + "):'{}'",
+                                try {
+                                    org.json.JSONObject c = new org.json.JSONObject(data);
+                                    if ("click".equals(c.optString("a")) && nativeCmd(c.optString("id")) != null) nat[0] = true;
+                                } catch (Exception ignored) { }
+                                web.evaluateJavascript("window.__mmQrCmd?window.__mmQrCmd(" + org.json.JSONObject.quote(nat[0] ? "{\"a\":\"state\"}" : data) + "):'{}'",
                                         v -> {
                                             try { if (v != null && v.startsWith("\"")) res[0] = new org.json.JSONArray("[" + v + "]").getString(0); }
                                             catch (Exception ignored) { }
@@ -2159,7 +2262,12 @@ public class MainActivity extends Activity {
                                         });
                             });
                             try { done.await(2, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
-                            return res[0];
+                            try {   // the box's own scope view: report its state, not the hidden web camera's
+                                org.json.JSONObject st = new org.json.JSONObject(res[0]);
+                                st.put("box", showWebScreen ? "web" : "live");
+                                if (!showWebScreen) st.put("rec", videoRecording);
+                                return st.toString();
+                            } catch (Exception e) { return res[0]; }
                         }
                     }, p);
                     if (!s.startServer()) return "{\"ok\":false,\"err\":\"port\"}";
@@ -2179,6 +2287,11 @@ public class MainActivity extends Activity {
         }
 
         /** Closes the QR session: the link stops working on the phone. */
+        @JavascriptInterface
+        public void qrShow(String json) {
+            ui.post(() -> showNativeQr(json));
+        }
+
         @JavascriptInterface
         public void qrClose() {
             PatientQrServer s = qrServer;
@@ -2216,7 +2329,7 @@ public class MainActivity extends Activity {
         }
         if (tvControls != null && tvControls.getVisibility() != View.VISIBLE) {
             tvControls.setVisibility(View.VISIBLE);
-            if (screenButton != null) screenButton.requestFocus();
+            if (qrButton != null) qrButton.requestFocus();
             return;
         }
         if (videoRecording || videoTransition) {
@@ -2238,7 +2351,7 @@ public class MainActivity extends Activity {
             if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
                 if (tvControls != null) {
                     tvControls.setVisibility(tvControls.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-                    if (tvControls.getVisibility() == View.VISIBLE && screenButton != null) screenButton.requestFocus();
+                    if (tvControls.getVisibility() == View.VISIBLE && qrButton != null) qrButton.requestFocus();
                 }
                 return true;
             }
