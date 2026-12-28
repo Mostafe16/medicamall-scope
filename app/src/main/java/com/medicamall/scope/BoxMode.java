@@ -68,7 +68,34 @@ final class BoxMode {
     static void ensureDefaultHome(Activity a) {
         if (homeAskedThisRun || !homeMode(a) || isDefaultHome(a)) return;
         homeAskedThisRun = true;
+        // the home chooser was already offered on an earlier start and the box kept its own launcher:
+        // offer the guard instead (works on boxes that do not let another app become the home screen)
+        if (prefs(a).getBoolean(KEY_CHOOSER_TRIED, false) && !HomeGuard.isEnabled(a)) {
+            askGuard(a);
+            return;
+        }
+        prefs(a).edit().putBoolean(KEY_CHOOSER_TRIED, true).apply();
         makeDefaultHome(a);
+    }
+
+    private static final String KEY_CHOOSER_TRIED = "home_chooser_tried";
+
+    private static void askGuard(Activity a) {
+        if (a.isFinishing()) return;
+        new AlertDialog.Builder(a)
+                .setTitle("علشان الجهاز يفضل على شاشة Medica Mall")
+                .setMessage("الجهاز ده بيرجع لواجهته الأصلية. في الشاشة الجاية افتح «" + a.getString(R.string.mm_guard_label)
+                        + "» وفعّله (تشغيل / ON)، وبعدين ارجع بزرار الرجوع.")
+                .setPositiveButton("تمام", (d, w) -> openGuardSettings(a))
+                .setNegativeButton("بعدين", null)
+                .show();
+    }
+
+    static void openGuardSettings(Activity a) {
+        if (HomeGuard.isEnabled(a)) { toast(a, "التثبيت متفعّل بالفعل"); return; }
+        toast(a, "افتح «" + a.getString(R.string.mm_guard_label) + "» وفعّله");
+        if (!safeStart(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+            toast(a, "الجهاز ده مفيهوش إعدادات إمكانية الوصول");
     }
 
 
@@ -291,6 +318,12 @@ final class BoxMode {
             labels.add((def ? "✅ " : "⭐ ") + "اجعل Medica Mall الشاشة الرئيسية للجهاز"
                     + (def ? " (متظبطة)" : ""));
             actions.add(() -> makeDefaultHome(a));
+            if (!def) {
+                boolean g = HomeGuard.isEnabled(a);
+                labels.add((g ? "✅ " : "⭐ ") + "ثبّت شاشة Medica Mall (لو الجهاز بيرجع لواجهته الأصلية)"
+                        + (g ? " (متفعّل)" : ""));
+                actions.add(() -> openGuardSettings(a));
+            }
         }
         labels.add("عرض شاشة Medica Mall الرئيسية (اللوجو والأيقونة)");
         actions.add(() -> {
@@ -305,6 +338,7 @@ final class BoxMode {
 
         labels.add("فتح شاشة الجهاز الأصلية (مؤقتاً)");
         actions.add(() -> {
+            HomeGuard.pause(a); // 10 minutes on the original launcher
             if (!openOtherLauncher(a)) toast(a, "مفيش شاشة رئيسية تانية على الجهاز");
         });
 
@@ -332,6 +366,7 @@ final class BoxMode {
             labels.add("✅ تشغيل وضع Medica Mall (الجهاز يفتح على اللوجو والأيقونة)");
             actions.add(() -> {
                 setHomeMode(a, true);
+                HomeGuard.resume(a);
                 homeAskedThisRun = false;
                 makeDefaultHome(a);
             });

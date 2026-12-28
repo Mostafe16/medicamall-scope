@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mm_guard_label">Medica Mall • الشاشة الرئيسية</string>
+    <string name="mm_guard_desc">يخلي الجهاز يرجع لشاشة Medica Mall (اللوجو والأيقونة) كل ما شاشة الجهاز الأصلية تظهر.</string>
+</resources>
