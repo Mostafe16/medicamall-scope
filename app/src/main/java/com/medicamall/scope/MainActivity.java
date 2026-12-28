@@ -1216,6 +1216,11 @@ public class MainActivity extends Activity {
             TextView t = new TextView(this);
             t.setTextSize(17);
             t.setTextColor(0xFF14324F);
+            if (!o.optBoolean("ok") && "hotspot".equals(o.optString("err"))) {
+                updateTvStatus("جاري تشغيل شبكة البوكس…");
+                toast("مفيش راوتر: البوكس بيشغّل شبكته… ثواني");
+                return;
+            }
             if (!o.optBoolean("ok")) {
                 t.setText("noip".equals(o.optString("err"))
                         ? "البوكس مش متوصل بشبكة واي فاي أو كابل نت."
@@ -1312,7 +1317,6 @@ public class MainActivity extends Activity {
         }
         android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
         if (wm == null) { toast("الجهاز ده مش بيقدر يعمل شبكة. استخدم نفس الراوتر."); return; }
-        if (!wm.isWifiEnabled()) { toast("شغّل الواي فاي في البوكس الأول"); return; }
         ipsBeforeHotspot = currentIps();
         updateTvStatus("جاري تشغيل شبكة البوكس…");
         try {
@@ -2350,7 +2354,11 @@ public class MainActivity extends Activity {
             try {
                 org.json.JSONObject p = new org.json.JSONObject(json);
                 String ip = hotspot != null && hotspotIp != null ? hotspotIp : localWifiIpv4();
-                if (ip == null) return "{\"ok\":false,\"err\":\"noip\"}";
+                if (ip == null) {
+                    // no router: the box makes its own network, then shows the two codes by itself
+                    if (hotspot == null) { ui.post(MainActivity.this::startBoxHotspot); return "{\"ok\":false,\"err\":\"hotspot\"}"; }
+                    return "{\"ok\":false,\"err\":\"noip\"}";
+                }
                 PatientQrServer s = qrServer;
                 if (s == null || !s.isRunning()) {
                     if (s != null) s.stopServer();

@@ -544,6 +544,7 @@
     try {
       var r = JSON.parse(N.qrOpen(JSON.stringify(await qrPayload(p))));
       if (!r.ok) {
+        if (r.err === 'hotspot') { qrClose(false); N.toast('مفيش راوتر: البوكس بيشغّل شبكته… ثواني'); return; }
         var why = r.err === 'noip' ? 'البوكس مش متوصل بشبكة واي فاي أو كابل نت.' : 'مقدرتش أشغّل الرابط. جرّب تاني.';
         qrShow('<div><h3>📱 ملف المريض على الموبايل</h3><p>' + why + '</p><button class="ghost" data-x>رجوع</button></div>');
       } else {
