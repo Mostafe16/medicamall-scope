@@ -397,6 +397,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_HOTSPOT) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startBoxHotspot();
+            else toast("من غير الإذن ده البوكس مش هيقدر يعمل شبكة. استخدم نفس الراوتر.");
+            return;
+        }
         if (pendingWebPerm != null) {
             if (hasCameraPerm()) pendingWebPerm.grant(pendingWebPerm.getResources());
             else pendingWebPerm.deny();
@@ -1222,11 +1227,38 @@ public class MainActivity extends Activity {
                 ImageView iv = new ImageView(this);
                 iv.setImageBitmap(BitmapFactory.decodeByteArray(png, 0, png.length));
                 int side = Math.min(dp(300), (int) (getResources().getDisplayMetrics().heightPixels * 0.55f));
-                box.addView(iv, new LinearLayout.LayoutParams(side, side));
+                if (hotspot != null && hotspotSsid != null) {
+                    // step 1: join the box's network; step 2: open the page
+                    LinearLayout col = new LinearLayout(this);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    col.setGravity(Gravity.CENTER_HORIZONTAL);
+                    TextView c1 = new TextView(this); c1.setText("1️⃣ صوّر ده الأول: شبكة البوكس"); c1.setTextColor(0xFF0A3F7D); c1.setTextSize(15);
+                    col.addView(c1);
+                    String wq = PatientQrServer.qrDataUrl("WIFI:T:WPA;S:" + wifiEsc(hotspotSsid) + ";P:" + wifiEsc(hotspotPass) + ";;", 512);
+                    byte[] wpng = android.util.Base64.decode(wq.substring(wq.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                    ImageView wv = new ImageView(this);
+                    wv.setImageBitmap(BitmapFactory.decodeByteArray(wpng, 0, wpng.length));
+                    int s2 = Math.min(dp(230), (int) (getResources().getDisplayMetrics().heightPixels * 0.42f));
+                    col.addView(wv, new LinearLayout.LayoutParams(s2, s2));
+                    TextView c2 = new TextView(this); c2.setText(hotspotSsid + "\n" + hotspotPass); c2.setTextColor(0xFF2B4A66); c2.setTextSize(13);
+                    col.addView(c2);
+                    box.addView(col);
+                    TextView c3 = new TextView(this); c3.setText("2️⃣ وبعدين ده"); c3.setTextColor(0xFF0A3F7D); c3.setTextSize(15);
+                    LinearLayout col2 = new LinearLayout(this);
+                    col2.setOrientation(LinearLayout.VERTICAL);
+                    col2.setGravity(Gravity.CENTER_HORIZONTAL);
+                    col2.setPadding(dp(14), 0, 0, 0);
+                    col2.addView(c3);
+                    col2.addView(iv, new LinearLayout.LayoutParams(s2, s2));
+                    box.addView(col2);
+                } else {
+                    box.addView(iv, new LinearLayout.LayoutParams(side, side));
+                }
                 String name = o.optString("name");
                 t.setText((name.isEmpty() ? "📱 التحكم من الموبايل" : "📱 " + name) + "\n\n"
-                        + "1. وصّل الموبايل بنفس الواي فاي بتاع البوكس.\n"
-                        + "2. افتح الكاميرا وصوّر الكود.\n"
+                        + (hotspot != null
+                            ? "1. صوّر كود الشبكة بكاميرا الموبايل ووافق على الاتصال.\n2. صوّر الكود التاني علشان تفتح الصفحة.\n"
+                            : "1. وصّل الموبايل بنفس الواي فاي بتاع البوكس.\n2. افتح الكاميرا وصوّر الكود.\n")
                         + "3. من الموبايل: صوّر، وسجّل فيديو، ودوّر الصورة، وافتح شاشة المرضى.\n"
                         + (name.isEmpty() ? "4. افتح جلسة مريض لو عايز ملفه يظهر على الموبايل.\n"
                                           : "4. وكمان صور المريض وبياناته والتشخيص والإمضاء.\n")
@@ -1240,12 +1272,95 @@ public class MainActivity extends Activity {
                     .setView(box)
                     .setPositiveButton("رجوع", null)
                     .setNegativeButton("قفل الرابط", (d, w) -> { stopQr(); toast("الرابط اتقفل على الموبايل"); })
-                    .setNeutralButton("خروج", (d, w) -> confirmExit())
+                    .setNeutralButton(hotspot != null ? "📶 قفل شبكة البوكس" : "📶 شبكة من البوكس (من غير راوتر)",
+                            (d, w) -> { if (hotspot != null) { stopBoxHotspot(); toast("شبكة البوكس اتقفلت"); } else startBoxHotspot(); })
                     .create();
             qrDialog.show();
         } catch (Exception e) {
             toast("حصلت مشكلة في الـ QR. جرّب تاني.");
         }
+    }
+
+    // ---------- the box's own Wi-Fi network (Android local-only hotspot) ----------
+    private android.net.wifi.WifiManager.LocalOnlyHotspotReservation hotspot;
+    private String hotspotSsid, hotspotPass, hotspotIp;
+    private java.util.Set<String> ipsBeforeHotspot;
+    static final int REQ_HOTSPOT = 9;
+
+    private static String wifiEsc(String v) {
+        return v == null ? "" : v.replaceAll("([\\\\;,:\"])", "\\\\$1");
+    }
+
+    private java.util.Set<String> currentIps() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (InetAddress a : Collections.list(ni.getInetAddresses()))
+                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) out.add(a.getHostAddress());
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    private void startBoxHotspot() {
+        if (Build.VERSION.SDK_INT < 26) { toast("الجهاز ده مش بيقدر يعمل شبكة. استخدم نفس الراوتر."); return; }
+        String perm = Build.VERSION.SDK_INT >= 33 ? "android.permission.NEARBY_WIFI_DEVICES" : android.Manifest.permission.ACCESS_FINE_LOCATION;
+        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { perm }, REQ_HOTSPOT);
+            return;
+        }
+        android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        if (wm == null) { toast("الجهاز ده مش بيقدر يعمل شبكة. استخدم نفس الراوتر."); return; }
+        if (!wm.isWifiEnabled()) { toast("شغّل الواي فاي في البوكس الأول"); return; }
+        ipsBeforeHotspot = currentIps();
+        updateTvStatus("جاري تشغيل شبكة البوكس…");
+        try {
+            wm.startLocalOnlyHotspot(new android.net.wifi.WifiManager.LocalOnlyHotspotCallback() {
+                @Override public void onStarted(android.net.wifi.WifiManager.LocalOnlyHotspotReservation r) {
+                    hotspot = r;
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            android.net.wifi.SoftApConfiguration c = r.getSoftApConfiguration();
+                            hotspotSsid = c.getSsid(); hotspotPass = c.getPassphrase();
+                        } else {
+                            android.net.wifi.WifiConfiguration c = r.getWifiConfiguration();
+                            hotspotSsid = c.SSID; hotspotPass = c.preSharedKey;
+                        }
+                    } catch (Throwable ignored) { }
+                    if (hotspotSsid != null && hotspotSsid.startsWith("\"") && hotspotSsid.endsWith("\""))
+                        hotspotSsid = hotspotSsid.substring(1, hotspotSsid.length() - 1);
+                    findHotspotIp(0);
+                }
+                @Override public void onStopped() { hotspot = null; hotspotIp = null; }
+                @Override public void onFailed(int reason) {
+                    hotspot = null; hotspotIp = null;
+                    toast("البوكس ده مش بيقدر يعمل شبكة (" + reason + "). استخدم نفس الراوتر.");
+                }
+            }, ui);
+        } catch (Throwable t) {
+            toast("البوكس ده مش بيقدر يعمل شبكة. استخدم نفس الراوتر.");
+        }
+    }
+
+    /** The hotspot interface gets its address a moment after it starts. */
+    private void findHotspotIp(int tries) {
+        java.util.Set<String> now = currentIps();
+        if (ipsBeforeHotspot != null) now.removeAll(ipsBeforeHotspot);
+        if (!now.isEmpty()) {
+            hotspotIp = now.iterator().next();
+            stopQr();               // the link changes to the new address
+            openNativeQr();
+            return;
+        }
+        if (tries > 12) { hotspotIp = "192.168.43.1"; stopQr(); openNativeQr(); return; }
+        ui.postDelayed(() -> findHotspotIp(tries + 1), 500);
+    }
+
+    private void stopBoxHotspot() {
+        try { if (hotspot != null) hotspot.close(); } catch (Throwable ignored) { }
+        hotspot = null; hotspotIp = null; hotspotSsid = null; hotspotPass = null;
+        stopQr();
     }
 
     private void stopQr() {
@@ -1270,6 +1385,10 @@ public class MainActivity extends Activity {
                 return "";
             case "n:screen":
                 toggleScreenMode();
+                return "";
+            case "n:live":   // full-screen scope picture on the TV
+                closePhotoReview();
+                if (showWebScreen) toggleScreenMode();
                 return "";
             case "n:reconnect":
                 if (videoRecording || videoTransition) toast("وقّف تسجيل الفيديو الأول");
@@ -2230,7 +2349,7 @@ public class MainActivity extends Activity {
         public String qrOpen(String json) {
             try {
                 org.json.JSONObject p = new org.json.JSONObject(json);
-                String ip = localWifiIpv4();
+                String ip = hotspot != null && hotspotIp != null ? hotspotIp : localWifiIpv4();
                 if (ip == null) return "{\"ok\":false,\"err\":\"noip\"}";
                 PatientQrServer s = qrServer;
                 if (s == null || !s.isRunning()) {
@@ -2392,6 +2511,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         stopWifiStream();
         if (qrServer != null) { qrServer.stopServer(); qrServer = null; }
+        try { if (hotspot != null) hotspot.close(); } catch (Throwable ignored) { }
         camOpen = false;
         if (pendingSingleScopePress != null) ui.removeCallbacks(pendingSingleScopePress);
         cancelRecordWatchdog();

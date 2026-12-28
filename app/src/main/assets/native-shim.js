@@ -586,9 +586,22 @@
   /* Remote control from the phone page: click a whitelisted exam-screen control or step a slider. Returns state. */
   var QR_CLICK = { btnSnap: 1, btnRec: 1, btnFreeze: 1, btnRotate: 1, btnFlip: 1, btnFlipV: 1, btnWB: 1, btnViewReset: 1, btnMic: 1 };
   var QR_SLIDE = { sBright: 1, sContrast: 1, sSat: 1, sZoom: 1 };
+  /* 0–100 on the phone, with the normal picture (100 on the slider) at 50; zoom starts at 0. */
+  var qrPct = function (e, v) {
+    var lo = +e.min, hi = +e.max, n = Math.max(lo, Math.min(hi, 100));
+    if (n <= lo) return (v - lo) * 100 / (hi - lo);
+    return v <= n ? (v - lo) * 50 / (n - lo) : 50 + (v - n) * 50 / (hi - n);
+  };
+  var qrRaw = function (e, pc) {
+    var lo = +e.min, hi = +e.max, n = Math.max(lo, Math.min(hi, 100));
+    pc = Math.max(0, Math.min(100, pc));
+    if (n <= lo) return lo + pc * (hi - lo) / 100;
+    return pc <= 50 ? lo + pc * (n - lo) / 50 : n + (pc - 50) * (hi - n) / 50;
+  };
   var qrState = function () {
     var o = {}, el = function (i) { return document.getElementById(i); };
-    Object.keys(QR_SLIDE).forEach(function (k) { var e = el(k); if (e) o[k] = +e.value; });
+    // shown on the phone as 0–100 (percent of the slider's range), as the doctor asked
+    Object.keys(QR_SLIDE).forEach(function (k) { var e = el(k); if (e) o[k] = Math.round(qrPct(e, +e.value)); });
     var rec = el('btnRec'), fr = el('btnFreeze'), mic = el('btnMic');
     if (rec) o.rec = /إيقاف|⏹|stop/i.test(rec.textContent) || rec.classList.contains('on') || rec.classList.contains('active');
     if (fr) o.freeze = fr.classList.contains('on') || fr.classList.contains('active') || /إلغاء|فك|رجوع/.test(fr.textContent);
@@ -611,10 +624,22 @@
         if (d.id === 'btnSnap' || d.id === 'btnRec') qrRefreshSoon();
       } else if (d.a === 'click' && /^dev:(photo|video)$/.test(d.id || '')) {
         e = document.querySelector('#devBtnSeg button[data-b="' + d.id.slice(4) + '"]'); if (e) e.click();
+      } else if (d.a === 'newpt' && d.name) {
+        var dlg = document.getElementById('btnNewPatient');
+        if (dlg) {
+          dlg.click();
+          var f = { pName: d.name, pAge: d.age || '', pSex: d.sex || '', pPhone: d.phone || '', pNotes: d.notes || '' };
+          Object.keys(f).forEach(function (k) { var x = document.getElementById(k); if (x) x.value = String(f[k]).slice(0, 2000); });
+          var sv = document.getElementById('savePatient'); if (sv) sv.click();
+          setTimeout(function () { try { var dp = document.getElementById('dlgPatient'); if (dp && dp.open) dp.close(); } catch (x) {} }, 400);
+          setTimeout(async function () {
+            try { var cp = qrCurrent(); qrPid = cp ? cp.id : qrPid; if (cp) N.qrOpen(JSON.stringify(await qrPayload(cp))); } catch (x) {}
+          }, 700);
+        }
       } else if (d.a === 'step' && QR_SLIDE[d.id]) {
         e = document.getElementById(d.id);
         if (e) {
-          var v = Math.max(+e.min, Math.min(+e.max, (+e.value) + (+d.d || 0)));
+          var v = Math.round(qrRaw(e, Math.round(qrPct(e, +e.value)) + (+d.d || 0)));   // the phone steps on its 0–100 scale
           e.value = v;
           e.dispatchEvent(new Event('input', { bubbles: true }));
           e.dispatchEvent(new Event('change', { bubbles: true }));
