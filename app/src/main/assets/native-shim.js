@@ -478,6 +478,120 @@
   try { Object.defineProperty(navigator, 'share', { value: share, configurable: true }); } catch (e) {}
   try { Object.defineProperty(navigator, 'canShare', { value: function () { return true; }, configurable: true }); } catch (e) {}
 
+
+  /* ---------------- patient file on the doctor's phone (QR) ----------------
+     The box shows a QR code; the doctor's phone (same Wi-Fi) opens the patient's photos/videos,
+     edits the patient's details + diagnosis and signs. Saving comes back here via __mmQrSave. */
+  var qrSent = {};               // media id -> native file id (each file is sent to Android once)
+  var qrPid = null;
+  var P = function () { return window.__mmPageApi || null; };
+  var pageReady = function () { return !!P(); };
+  var qrCurrent = function () { try { return P().current(); } catch (e) { return null; } };
+  var qrStyle = function () {
+    if (document.getElementById('mmQrCss')) return;
+    var st = document.createElement('style'); st.id = 'mmQrCss';
+    st.textContent = '#mmQrBtn{background:#ffc233!important;color:#0a3f7d!important;border:0!important;font-weight:800!important;white-space:nowrap!important;min-height:40px!important;padding:0 16px!important;border-radius:999px!important}'
+      + '#mmQrBtn:focus{outline:4px solid #fff!important;outline-offset:2px}'
+      + '#mmQr{position:fixed;inset:0;z-index:100000;background:rgba(5,20,40,.82);display:flex;align-items:center;justify-content:center;direction:rtl;font:16px/1.5 system-ui,sans-serif}'
+      + '#mmQr .box{background:#fff;border-radius:22px;padding:22px 26px;display:flex;gap:26px;align-items:center;max-width:94vw}'
+      + '#mmQr img{width:min(46vh,360px);height:min(46vh,360px);image-rendering:pixelated;border-radius:12px}'
+      + '#mmQr h3{margin:0 0 6px;color:#0a3f7d;font-size:22px}#mmQr p{margin:6px 0;color:#2b4a66}'
+      + '#mmQr ol{margin:8px 0 14px;padding-inline-start:20px;color:#2b4a66}#mmQr .url{direction:ltr;font-size:13px;color:#6b8299;word-break:break-all}'
+      + '#mmQr button{font:inherit;font-weight:800;border:0;border-radius:12px;padding:11px 18px;margin-inline-end:8px;background:#116eb5;color:#fff}'
+      + '#mmQr button.ghost{background:#e6f0fa;color:#0a3f7d}#mmQr button:focus{outline:4px solid #ffc233;outline-offset:2px}';
+    document.head.appendChild(st);
+  };
+  var qrClose = function (stopLink) {
+    var o = document.getElementById('mmQr'); if (o) o.remove();
+    if (stopLink) { try { N.qrClose(); } catch (e) {} qrPid = null; N.toast('الرابط اتقفل على الموبايل'); }
+    var b = document.getElementById('mmQrBtn'); if (b) b.focus();
+  };
+  var qrShow = function (html) {
+    qrStyle();
+    var o = document.getElementById('mmQr');
+    if (!o) {
+      o = document.createElement('div'); o.id = 'mmQr';
+      o.addEventListener('keydown', function (e) { if (e.key === 'Escape' || e.keyCode === 4) { e.preventDefault(); qrClose(false); } });
+      document.body.appendChild(o);
+    }
+    o.innerHTML = '<div class="box">' + html + '</div>';
+    var f = o.querySelector('button'); if (f) f.focus();
+    return o;
+  };
+  var qrPayload = async function (p) {
+    var items = (await P().byPatient(p.id)).sort(function (a, b) { return a.createdAt - b.createdAt; });
+    var files = [];
+    for (var i = 0; i < items.length; i++) {
+      var m = items[i];
+      var name;
+      try { name = P().fileName(m); } catch (e) { name = m.id + '.' + (m.ext || 'jpg'); }
+      if (!qrSent[m.id]) qrSent[m.id] = await sendBlob(m.blob, name);
+      files.push({ id: qrSent[m.id], name: name, type: m.type, mime: (m.blob && m.blob.type) || '' });
+    }
+    var doc = '', sign = '';
+    try { doc = P().S.doctor || ''; sign = P().S.sign || ''; } catch (e) {}
+    return { pid: p.id, name: p.name || '', age: p.age || '', sex: p.sex || '', phone: p.phone || '',
+             notes: p.notes || '', doctor: doc, sign: sign, files: files };
+  };
+  var openPatientQr = async function () {
+    if (!pageReady()) { N.toast('استنى لحد ما الشاشة تحمّل'); return; }
+    var p = qrCurrent();
+    if (!p) { N.toast('ابدأ جلسة لمريض الأول (سجل المرضى أو مريض جديد)'); return; }
+    qrShow('<div><h3>📱 ملف المريض على الموبايل</h3><p>جاري التجهيز…</p></div>');
+    try {
+      var r = JSON.parse(N.qrOpen(JSON.stringify(await qrPayload(p))));
+      if (!r.ok) {
+        var why = r.err === 'noip' ? 'البوكس مش متوصل بشبكة واي فاي أو كابل نت.' : 'مقدرتش أشغّل الرابط. جرّب تاني.';
+        qrShow('<div><h3>📱 ملف المريض على الموبايل</h3><p>' + why + '</p><button class="ghost" data-x>رجوع</button></div>');
+      } else {
+        qrPid = p.id;
+        var esc = function (t) { return String(t || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+        qrShow('<img alt="QR" src="' + r.qr + '"><div><h3>📱 ' + esc(p.name) + '</h3>'
+          + '<ol><li>وصّل الموبايل بنفس الواي فاي بتاع البوكس.</li><li>افتح الكاميرا وصوّر الكود.</li>'
+          + '<li>هتلاقي الصور والفيديوهات تحفظها وتشيرها، وبيانات المريض والتشخيص والإمضاء.</li><li>دوس «حفظ» على الموبايل، والبيانات تتسجّل هنا.</li></ol>'
+          + '<p class="url">' + esc(r.url) + '</p><p style="font-size:13px">الرابط شغّال نص ساعة بس، ولأي حد على نفس الشبكة معاه الكود.</p>'
+          + '<button data-x>رجوع</button><button class="ghost" data-stop>قفل الرابط</button></div>');
+      }
+    } catch (e) {
+      qrShow('<div><h3>📱 ملف المريض على الموبايل</h3><p>حصلت مشكلة. جرّب تاني.</p><button class="ghost" data-x>رجوع</button></div>');
+    }
+    var o = document.getElementById('mmQr');
+    if (o) {
+      var x = o.querySelector('[data-x]'); if (x) x.onclick = function () { qrClose(false); };
+      var sp = o.querySelector('[data-stop]'); if (sp) sp.onclick = function () { qrClose(true); };
+    }
+  };
+  window.__mmQrSave = async function (json) {
+    try {
+      var d = JSON.parse(json);
+      var cur = qrCurrent();
+      var p = (cur && cur.id === qrPid) ? cur : (qrPid ? await P().getOne('patients', qrPid) : null);
+      if (!p) { N.toast('المريض ده مش موجود على الجهاز'); return; }
+      ['name', 'age', 'sex', 'phone', 'notes'].forEach(function (k) { if (d[k] !== undefined) p[k] = d[k]; });
+      if (!p.name) p.name = 'مريض بدون اسم';
+      p.updatedAt = Date.now();
+      await P().put('patients', p);
+      var S = P().S, store = P().store;
+      if (d.doctor !== undefined) { S.doctor = d.doctor; store.set('doctor', S.doctor); var dn = document.getElementById('docName'); if (dn) dn.value = S.doctor; }
+      if (d.sign !== undefined) { S.sign = d.sign || null; store.set('sign', S.sign); }
+      if (cur && cur.id === p.id) { try { P().renderPatient(); } catch (e) {} }
+      try { N.qrOpen(JSON.stringify(await qrPayload(p))); } catch (e) {} // phone sees the saved data on reload
+      N.toast('✔ اتحفظت بيانات ' + p.name + ' من الموبايل');
+    } catch (e) { N.toast('مقدرتش أحفظ البيانات اللي جت من الموبايل'); }
+  };
+  var addQrButton = function () {
+    if (document.getElementById('mmQrBtn')) return;
+    var anchor = document.getElementById('btnPatients');
+    if (!anchor) return;
+    qrStyle();
+    var b = document.createElement('button');
+    b.id = 'mmQrBtn'; b.type = 'button'; b.textContent = '📱 ملف المريض (QR)';
+    b.onclick = openPatientQr;
+    anchor.parentNode.insertBefore(b, anchor);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addQrButton, { once: true });
+  else addQrButton();
+
   /* ---------------- report window → Android print (Save as PDF) ---------------- */
   var _open = window.open;
   window.open = function (url) {

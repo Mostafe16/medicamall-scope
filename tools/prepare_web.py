@@ -47,6 +47,24 @@ def inject_session_bridge(html):
     return html
 
 
+PAGE_API = r"""
+/* ---------- page helpers for the Android shim (patient file on the doctor's phone) ---------- */
+window.__mmPageApi = {
+  current: () => current, byPatient, getOne, put, fileName, S, store,
+  renderPatient: () => renderPatient()
+};
+"""
+
+def inject_page_api(html):
+    if '__mmPageApi' in html:
+        return html
+    marker = '/* ---------- init ---------- */'
+    if marker in html:
+        return html.replace(marker, PAGE_API + '\n' + marker, 1)
+    print('::warning::exam screen has no init marker - patient QR will be unavailable')
+    return html
+
+
 def fetch_app():
     """Exam-screen HTML from the live page (a few retries; Cloudflare sometimes answers with a challenge page)."""
     for attempt in range(6):
@@ -86,6 +104,7 @@ if app is None:
     print('::warning::Site not reachable - reused exam screen from the previous APK')
 
 app = inject_session_bridge(app)
+app = inject_page_api(app)
 if '<head>' in app:
     app = app.replace('<head>', '<head><script src="native-shim.js"></script>', 1)
 else:

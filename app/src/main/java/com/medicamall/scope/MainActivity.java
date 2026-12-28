@@ -156,6 +156,7 @@ public class MainActivity extends Activity {
     private float lastFps = 0f;
 
     private WifiStreamServer wifiServer;
+    private PatientQrServer qrServer;
     private byte[] wifiJpeg;
     private long lastWifiEncode = 0;
 
@@ -2121,6 +2122,54 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void toast(String msg) { MainActivity.this.toast(msg); }
+
+        /**
+         * Opens (or refreshes) the patient's QR session for the doctor's phone.
+         * json: {name, age, sex, phone, notes, doctor, sign, files:[{id,name,type,mime}]} (files sent first with fileBegin…).
+         * Returns {ok, url, qr} or {ok:false, err}.
+         */
+        @JavascriptInterface
+        public String qrOpen(String json) {
+            try {
+                org.json.JSONObject p = new org.json.JSONObject(json);
+                String ip = localWifiIpv4();
+                if (ip == null) return "{\"ok\":false,\"err\":\"noip\"}";
+                PatientQrServer s = qrServer;
+                if (s == null || !s.isRunning()) {
+                    if (s != null) s.stopServer();
+                    s = new PatientQrServer(new PatientQrServer.Host() {
+                        @Override public File file(String id) { synchronized (outFiles) { return outFiles.get(id); } }
+                        @Override public String mime(String id) { synchronized (outFiles) { return outMime.get(id); } }
+                        @Override public void onSave(String data) {
+                            ui.post(() -> {
+                                if (web != null) web.evaluateJavascript(
+                                        "window.__mmQrSave&&window.__mmQrSave(" + org.json.JSONObject.quote(data) + ")", null);
+                            });
+                        }
+                    }, p);
+                    if (!s.startServer()) return "{\"ok\":false,\"err\":\"port\"}";
+                    qrServer = s;
+                } else {
+                    s.update(p);
+                }
+                String url = "http://" + ip + ":" + PatientQrServer.PORT + "/p/" + s.token();
+                org.json.JSONObject r = new org.json.JSONObject();
+                r.put("ok", true);
+                r.put("url", url);
+                r.put("qr", PatientQrServer.qrDataUrl(url, 520));
+                return r.toString();
+            } catch (Throwable t) {
+                return "{\"ok\":false,\"err\":\"fail\"}";
+            }
+        }
+
+        /** Closes the QR session: the link stops working on the phone. */
+        @JavascriptInterface
+        public void qrClose() {
+            PatientQrServer s = qrServer;
+            qrServer = null;
+            if (s != null) s.stopServer();
+        }
     }
 
     // ================= lifecycle =================
@@ -2214,6 +2263,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopWifiStream();
+        if (qrServer != null) { qrServer.stopServer(); qrServer = null; }
         camOpen = false;
         if (pendingSingleScopePress != null) ui.removeCallbacks(pendingSingleScopePress);
         cancelRecordWatchdog();

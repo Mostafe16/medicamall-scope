@@ -1,0 +1,276 @@
+package com.medicamall.scope;
+
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.util.Base64;
+
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.EnumMap;
+import java.util.Map;
+
+/**
+ * The patient's file on the doctor's phone, over the clinic Wi-Fi.
+ * The box shows a QR code; the phone opens a page served from here where the doctor sees and downloads
+ * the patient's photos and videos, edits the patient's details and diagnosis, and signs with a finger.
+ * Saving sends the data back into the patient's file on the box.
+ *
+ * Access: only devices on the same network, only with the random token in the QR link, and only while the
+ * QR session is open (it closes after {@link #TTL_MS}, when another patient's QR is opened, or from the box).
+ */
+class PatientQrServer extends Thread {
+
+    static final int PORT = 8091;
+    static final long TTL_MS = 30 * 60 * 1000;
+    private static final int MAX_BODY = 2 * 1024 * 1024;
+
+    interface Host {
+        /** A file of this session by its id (sent from the exam page), or null. */
+        File file(String id);
+        String mime(String id);
+        /** The doctor pressed «حفظ» on the phone: JSON with the patient fields and the signature. */
+        void onSave(String json);
+    }
+
+    private final Host host;
+    private final String token;
+    private volatile JSONObject patient;   // {name, age, sex, phone, notes, doctor, sign, files:[{id,name,type,mime}]}
+    private volatile boolean running;
+    private ServerSocket server;
+    private final long openedAt = System.currentTimeMillis();
+
+    PatientQrServer(Host host, JSONObject patient) {
+        super("MedicaMall-PatientQR");
+        this.host = host;
+        this.patient = patient;
+        byte[] b = new byte[16];
+        new SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format("%02x", x));
+        this.token = sb.toString();
+    }
+
+    String token() { return token; }
+
+    boolean isRunning() { return running && System.currentTimeMillis() - openedAt < TTL_MS; }
+
+    void update(JSONObject p) { patient = p; }
+
+    boolean startServer() {
+        try {
+            server = new ServerSocket();
+            server.setReuseAddress(true);
+            server.bind(new java.net.InetSocketAddress(PORT));
+            running = true;
+            start();
+            return true;
+        } catch (Exception e) {
+            running = false;
+            try { if (server != null) server.close(); } catch (Exception ignored) { }
+            return false;
+        }
+    }
+
+    void stopServer() {
+        running = false;
+        try { if (server != null) server.close(); } catch (Exception ignored) { }
+        interrupt();
+    }
+
+    @Override
+    public void run() {
+        while (running) {
+            try {
+                Socket s = server.accept();
+                if (!isRunning()) { try { s.close(); } catch (Exception ignored) { } stopServer(); break; }
+                s.setSoTimeout(20000);
+                new Thread(() -> handle(s), "MedicaMall-PatientQR-Client").start();
+            } catch (Exception e) {
+                break;
+            }
+        }
+        running = false;
+    }
+
+    // ---------------------------------------------------------------- HTTP
+
+    private void handle(Socket socket) {
+        try (Socket s = socket) {
+            InputStream in = s.getInputStream();
+            OutputStream out = s.getOutputStream();
+            String line = readLine(in);
+            if (line == null) return;
+            String[] parts = line.split(" ");
+            if (parts.length < 2) return;
+            String method = parts[0], path = parts[1];
+            int len = 0;
+            String h;
+            while ((h = readLine(in)) != null && !h.isEmpty()) {
+                int c = h.indexOf(':');
+                if (c > 0 && h.substring(0, c).trim().equalsIgnoreCase("content-length")) {
+                    try { len = Integer.parseInt(h.substring(c + 1).trim()); } catch (Exception ignored) { }
+                }
+            }
+            String prefix = "/p/" + token;
+            if (!path.equals(prefix) && !path.startsWith(prefix + "/") && !path.startsWith(prefix + "?")) {
+                send(out, 404, "text/plain; charset=utf-8", "الرابط انتهى. اعمل QR جديد من الجهاز.".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            String rest = path.substring(prefix.length());
+            int q = rest.indexOf('?');
+            if (q >= 0) rest = rest.substring(0, q);
+
+            if ("POST".equals(method) && rest.equals("/save")) {
+                if (len <= 0 || len > MAX_BODY) { send(out, 413, "text/plain", "too large".getBytes()); return; }
+                byte[] body = new byte[len];
+                int r = 0;
+                while (r < len) { int n = in.read(body, r, len - r); if (n < 0) break; r += n; }
+                String json = new String(body, 0, r, StandardCharsets.UTF_8);
+                new JSONObject(json); // validate
+                host.onSave(json);
+                send(out, 200, "application/json", "{\"ok\":true}".getBytes());
+            } else if (rest.equals("/data.json")) {
+                send(out, 200, "application/json; charset=utf-8", patient.toString().getBytes(StandardCharsets.UTF_8));
+            } else if (rest.startsWith("/f/")) {
+                serveFile(out, rest.substring(3));
+            } else {
+                send(out, 200, "text/html; charset=utf-8", PAGE.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void serveFile(OutputStream out, String idAndName) throws Exception {
+        String id = idAndName;
+        int sl = id.indexOf('/');
+        if (sl >= 0) id = id.substring(0, sl);
+        // only files that belong to this QR session
+        boolean listed = false;
+        JSONArray files = patient.optJSONArray("files");
+        if (files != null) for (int i = 0; i < files.length(); i++) {
+            if (id.equals(files.getJSONObject(i).optString("id"))) { listed = true; break; }
+        }
+        File f = listed ? host.file(id) : null;
+        if (f == null || !f.isFile()) { send(out, 404, "text/plain", "not found".getBytes()); return; }
+        String mime = host.mime(id);
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: " + (mime == null || mime.isEmpty() ? "application/octet-stream" : mime)
+                + "\r\nContent-Length: " + f.length() + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        out.write(head.getBytes(StandardCharsets.US_ASCII));
+        try (InputStream fin = new FileInputStream(f)) {
+            byte[] b = new byte[64 * 1024];
+            int n;
+            while ((n = fin.read(b)) > 0) out.write(b, 0, n);
+        }
+        out.flush();
+    }
+
+    private static void send(OutputStream out, int code, String type, byte[] body) throws Exception {
+        String head = "HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") + "\r\nContent-Type: " + type
+                + "\r\nContent-Length: " + body.length + "\r\nCache-Control: no-store\r\nX-Robots-Tag: noindex\r\n"
+                + "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n";
+        out.write(head.getBytes(StandardCharsets.US_ASCII));
+        out.write(body);
+        out.flush();
+    }
+
+    private static String readLine(InputStream in) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        for (int i = 0; i < 8192; i++) {
+            int c = in.read();
+            if (c < 0) return b.size() == 0 ? null : b.toString("UTF-8");
+            if (c == '\n') break;
+            if (c != '\r') b.write(c);
+        }
+        return b.toString("UTF-8");
+    }
+
+    // ---------------------------------------------------------------- QR picture
+
+    static String qrDataUrl(String text, int size) {
+        try {
+            Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+            hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);
+            hints.put(EncodeHintType.MARGIN, 2);
+            BitMatrix m = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, hints);
+            int w = m.getWidth(), h = m.getHeight();
+            int[] px = new int[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = m.get(x, y) ? Color.BLACK : Color.WHITE;
+            Bitmap bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, bos);
+            return "data:image/png;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    // ---------------------------------------------------------------- phone page
+
+    private static final String PAGE = "<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex'>"
+            + "<title>ملف المريض • Medica Mall</title><style>"
+            + "*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;background:#eef4fa;color:#14324f}"
+            + "header{background:linear-gradient(90deg,#0a4f95,#1488d8);color:#fff;padding:14px 16px}header b{font-size:18px}header small{display:block;opacity:.85}"
+            + "main{padding:12px 16px 40px;max-width:720px;margin:0 auto}.card{background:#fff;border-radius:14px;padding:14px;margin:12px 0;box-shadow:0 2px 8px rgba(10,63,125,.08)}"
+            + "h2{font-size:16px;margin:0 0 10px}label{display:block;font-size:13px;font-weight:700;margin:10px 0 4px;color:#2b4a66}"
+            + "input,select,textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #cddcec;border-radius:10px;background:#f9fcff}"
+            + "textarea{min-height:110px}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}"
+            + ".gal{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.gal a{position:relative;display:block;aspect-ratio:1;border-radius:10px;overflow:hidden;background:#05080d}"
+            + ".gal img,.gal video{width:100%;height:100%;object-fit:cover}.gal span{position:absolute;bottom:4px;left:4px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;padding:1px 6px;border-radius:6px}"
+            + "button,.btn{display:block;width:100%;font:inherit;font-weight:800;border:0;border-radius:12px;padding:13px;margin-top:10px;background:#116eb5;color:#fff;text-align:center;text-decoration:none}"
+            + ".wa{background:#25d366}.ghost{background:#e6f0fa;color:#0a3f7d}canvas{width:100%;height:170px;background:#fff;border:2px dashed #b9cfe4;border-radius:12px;touch-action:none}"
+            + ".ok{color:#1a8a3a;font-weight:800;text-align:center;margin-top:8px}.err{color:#c62828}.empty{color:#6b8299;font-size:14px}</style></head><body>"
+            + "<header><b id='hName'>ملف المريض</b><small>Medica Mall Scope • متصل بالجهاز على نفس الشبكة</small></header><main>"
+            + "<div class='card'><h2>📷 الصور والفيديوهات</h2><div class='gal' id='gal'></div>"
+            + "<p class='empty' id='galHint'>اضغط على أي ملف علشان تفتحه أو تحفظه على الموبايل، وبعدين ابعته من الموبايل.</p>"
+            + "<a class='btn wa' id='wa' target='_blank' rel='noopener'>واتساب للمريض</a></div>"
+            + "<div class='card'><h2>🧾 بيانات المريض</h2>"
+            + "<label>اسم المريض</label><input id='name'>"
+            + "<div class='row'><div><label>السن</label><input id='age' type='number' min='0' max='120' inputmode='numeric'></div>"
+            + "<div><label>النوع</label><select id='sex'><option value=''>—</option><option>ذكر</option><option>أنثى</option></select></div></div>"
+            + "<label>رقم الموبايل</label><input id='phone' dir='ltr' inputmode='tel'>"
+            + "<label>التشخيص / الملاحظات</label><textarea id='notes' placeholder='اكتب التشخيص هنا…'></textarea></div>"
+            + "<div class='card'><h2>✍️ إمضاء الدكتور</h2><label>اسم الدكتور</label><input id='doctor'>"
+            + "<label>الإمضاء (بالصباع)</label><canvas id='pad'></canvas><button class='ghost' id='clr' type='button'>مسح الإمضاء</button></div>"
+            + "<button id='save' type='button'>حفظ في ملف المريض على الجهاز</button><div id='msg'></div></main><script>"
+            + "var base=location.pathname.replace(/\\/$/,''),D={},dirty=false,signed=false;"
+            + "var $=function(i){return document.getElementById(i)};"
+            + "var pad=$('pad'),g=pad.getContext('2d');"
+            + "function fit(){var r=pad.getBoundingClientRect(),k=window.devicePixelRatio||1;pad.width=r.width*k;pad.height=r.height*k;g.setTransform(k,0,0,k,0,0);g.lineWidth=3;g.lineCap='round';g.strokeStyle='#0a2a5c';"
+            + "if(D.sign&&!dirty){var i=new Image();i.onload=function(){var s=Math.min(r.width/i.width,r.height/i.height);g.drawImage(i,(r.width-i.width*s)/2,(r.height-i.height*s)/2,i.width*s,i.height*s)};i.src=D.sign}}"
+            + "var drawing=false;function pos(e){var r=pad.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}"
+            + "pad.addEventListener('pointerdown',function(e){if(!dirty){g.clearRect(0,0,pad.width,pad.height)}drawing=true;dirty=true;signed=true;pad.setPointerCapture(e.pointerId);var p=pos(e);g.beginPath();g.moveTo(p[0],p[1])});"
+            + "pad.addEventListener('pointermove',function(e){if(!drawing)return;var p=pos(e);g.lineTo(p[0],p[1]);g.stroke()});"
+            + "pad.addEventListener('pointerup',function(){drawing=false});"
+            + "$('clr').onclick=function(){g.clearRect(0,0,pad.width,pad.height);dirty=true;signed=false};"
+            + "function wa(){var d=String($('phone').value||'').replace(/\\D/g,'');if(d.indexOf('00')===0)d=d.slice(2);if(d.indexOf('0')===0)d='20'+d.slice(1);"
+            + "$('wa').href=(d?'https://wa.me/'+d:'https://wa.me/')+'?text='+encodeURIComponent('صور الفحص – '+($('name').value||''))}"
+            + "fetch(base+'/data.json',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){D=d;"
+            + "['name','age','sex','phone','notes','doctor'].forEach(function(k){$(k).value=d[k]||''});$('hName').textContent=d.name||'ملف المريض';"
+            + "var gal=$('gal');(d.files||[]).forEach(function(f){var a=document.createElement('a');a.href=base+'/f/'+f.id+'/'+encodeURIComponent(f.name);a.target='_blank';a.setAttribute('download',f.name);"
+            + "if(f.type==='photo'){var im=document.createElement('img');im.loading='lazy';im.src=a.href;a.appendChild(im)}else{var v=document.createElement('video');v.preload='metadata';v.muted=true;v.src=a.href+'#t=0.1';a.appendChild(v);var t=document.createElement('span');t.textContent='▶ فيديو';a.appendChild(t)}gal.appendChild(a)});"
+            + "if(!(d.files||[]).length){$('galHint').textContent='لسه مفيش صور للمريض ده.'}wa();fit()}).catch(function(){$('msg').innerHTML=\"<p class='err'>الرابط انتهى. اعمل QR جديد من الجهاز.</p>\"});"
+            + "$('phone').oninput=wa;$('name').oninput=wa;window.addEventListener('resize',function(){if(!dirty)fit()});"
+            + "$('save').onclick=function(){var b=$('save');b.disabled=true;b.textContent='جاري الحفظ…';"
+            + "var o={name:$('name').value.trim(),age:$('age').value,sex:$('sex').value,phone:$('phone').value.trim(),notes:$('notes').value,doctor:$('doctor').value.trim()};"
+            + "if(dirty)o.sign=signed?pad.toDataURL('image/png'):'';"
+            + "fetch(base+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(function(r){if(!r.ok)throw 0;"
+            + "$('msg').innerHTML=\"<p class='ok'>✔ اتحفظ في ملف المريض على الجهاز</p>\"}).catch(function(){$('msg').innerHTML=\"<p class='err'>مقدرتش أحفظ. اتأكد إن الموبايل على نفس الواي فاي، أو اعمل QR جديد.</p>\"})"
+            + ".then(function(){b.disabled=false;b.textContent='حفظ في ملف المريض على الجهاز'})};"
+            + "</script></body></html>";
+}
