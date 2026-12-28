@@ -53,6 +53,9 @@ public class Updates {
         return isTvTest(c) ? TV_BASE + "MedicaMall-Scope-TV-Test.apk" : APK_URL;
     }
     static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 MedicaMallScope";
+    /** Page helpers the shim's phone/QR feature uses (the page script hides them in a closure). Same as tools/prepare_web.py. */
+    static final String PAGE_API = "\n/* ---------- page helpers for the Android shim (patient file on the doctor's phone) ---------- */\n"
+            + "window.__mmPageApi = {\n  current: () => current, byPatient, getOne, put, fileName, S, store,\n  renderPatient: () => renderPatient()\n};\n\n";
     static final String SHIM = "<script src=\"native-shim.js\"></script>";
     static final String SESSION_BRIDGE =
             "/* ---------- Android native media bridge (in page scope) ---------- */\n" +
@@ -78,6 +81,11 @@ public class Updates {
             String marker = "/* ---------- init ---------- */";
             int p = html.indexOf(marker);
             if (p >= 0) html = html.substring(0, p) + SESSION_BRIDGE + html.substring(p);
+        }
+        if (!html.contains("__mmPageApi")) {
+            String marker = "/* ---------- init ---------- */";
+            int p = html.indexOf(marker);
+            if (p >= 0) html = html.substring(0, p) + PAGE_API + html.substring(p);
         }
         if (!html.contains("native-shim.js")) {
             html = html.contains("<head>")

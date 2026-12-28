@@ -493,7 +493,7 @@
     /* Only the QR button stays under the scope picture: the photo/record buttons, the picture tools and the
        file buttons move to the doctor's phone (the scope's own button still takes photos/videos). */
     st.textContent = '#mmQrBtn{flex:0 0 auto!important;width:100%!important;height:56px!important;min-height:56px!important;background:#ffc233!important;color:#0a3f7d!important;border:0!important;font-size:19px!important;font-weight:800!important;white-space:nowrap!important;border-radius:14px!important;justify-content:center!important}'
-      + 'main>section.card>.toolbar,#toolsBox,aside .actions{display:none!important}'
+      + 'html body main>section.card>.toolbar,html body #toolsBox,html body aside .actions,html body p.kbdhint{display:none!important}'
       + '#mmQrBtn:focus{outline:4px solid #fff!important;outline-offset:2px}'
       + '#mmQr{position:fixed;inset:0;z-index:100000;background:rgba(5,20,40,.82);display:flex;align-items:center;justify-content:center;direction:rtl;font:16px/1.5 system-ui,sans-serif}'
       + '#mmQr .box{background:#fff;border-radius:22px;padding:22px 26px;display:flex;gap:26px;align-items:center;max-width:94vw}'

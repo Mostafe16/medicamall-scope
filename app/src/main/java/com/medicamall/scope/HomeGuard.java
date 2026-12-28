@@ -51,6 +51,17 @@ public class HomeGuard extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         loadLaunchers();
+        // Right after the box powers on, Android 13 often blocks the boot receiver from opening the app,
+        // but an accessibility service may: open the Medica Mall logo screen ourselves.
+        if (SystemClock.elapsedRealtime() < 5 * 60 * 1000 && BoxMode.autoStart(this) && BoxMode.homeMode(this)
+                && System.currentTimeMillis() >= BoxMode.prefs(this).getLong(KEY_PAUSE_UNTIL, 0)) {
+            try {
+                Intent i = new Intent(this, HomeActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(i);
+                lastLaunch = SystemClock.uptimeMillis();
+            } catch (Throwable ignored) { }
+        }
     }
 
     private void loadLaunchers() {
