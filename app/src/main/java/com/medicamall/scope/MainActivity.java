@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
     static final String START_URL = ORIGIN + "/assets/index.html";
     static final int REQ_PERMS = 7, REQ_FILE = 42;
     static final int WIFI_PORT = 8080;
+    static final int LIVE_JPEG_QUALITY = 72;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout root;
@@ -1061,7 +1062,9 @@ public class MainActivity extends Activity {
         try {
             YuvImage yi = new YuvImage(work, ImageFormat.NV21, w, h, null);
             ByteArrayOutputStream bos = new ByteArrayOutputStream(w * h / 4);
-            yi.compressToJpeg(new Rect(0, 0, w, h), 100, bos);
+            // live picture only (photos and videos are saved separately at full quality):
+            // a lighter JPEG encodes and decodes much faster on the box, so the picture keeps up with the scope
+            yi.compressToJpeg(new Rect(0, 0, w, h), LIVE_JPEG_QUALITY, bos);
             Map<String, String> hd = new HashMap<>();
             hd.put("Cache-Control", "no-store");
             hd.put("Access-Control-Allow-Origin", "*");

@@ -46,19 +46,28 @@
       t.stop = function () { st.running = false; st.ended = true; _stop(); if (active && active.track === t) active = null; };
 
       var first = null, gotFirst = new Promise(function (r) { first = r; });
+      // pipelined: the next frame is already being encoded/fetched while this one is decoded and drawn
+      var getFrame = function () {
+        return fetch('/uvc/frame.jpg?t=' + Date.now(), { cache: 'no-store' })
+          .then(function (r) { return r.status === 200 ? r.blob() : null; })
+          .catch(function () { return undefined; });
+      };
       (async function loop() {
+        var next = null;
         while (st.running) {
-          if (!tvWebVisible) { await sleep(120); continue; }
+          if (!tvWebVisible) { next = null; await sleep(120); continue; }
+          if (!next) next = getFrame();
+          var blob = await next;
+          next = st.running ? getFrame() : null;
+          if (blob === undefined) { await sleep(200); continue; }
+          if (!blob) { await sleep(30); continue; }
           try {
-            var r = await fetch('/uvc/frame.jpg?t=' + Date.now(), { cache: 'no-store' });
-            if (r.status === 200) {
-              var bmp = await createImageBitmap(await r.blob());
-              if (c.width !== bmp.width || c.height !== bmp.height) { c.width = bmp.width; c.height = bmp.height; }
-              ctx.drawImage(bmp, 0, 0);
-              if (bmp.close) bmp.close();
-              first();
-            } else { await sleep(60); }
-          } catch (e) { await sleep(200); }
+            var bmp = await createImageBitmap(blob);
+            if (c.width !== bmp.width || c.height !== bmp.height) { c.width = bmp.width; c.height = bmp.height; }
+            ctx.drawImage(bmp, 0, 0);
+            if (bmp.close) bmp.close();
+            first();
+          } catch (e) { await sleep(60); }
         }
       })();
       active = {
