@@ -32,7 +32,7 @@ import java.util.Map;
  * Saving sends the data back into the patient's file on the box.
  *
  * Access: only devices on the same network, only with the random token in the QR link, and only while the
- * QR session is open (it closes after {@link #TTL_MS}, when another patient's QR is opened, or from the box).
+ * QR session is open (it closes after {@link #TTL_MS} without use, when another patient's QR is opened, or from the box).
  */
 class PatientQrServer extends Thread {
 
@@ -46,6 +46,8 @@ class PatientQrServer extends Thread {
         String mime(String id);
         /** The doctor pressed «حفظ» on the phone: JSON with the patient fields and the signature. */
         void onSave(String json);
+        /** A remote-control command from the phone ({a:'click'|'step', id, d}); returns the exam screen's state as JSON. */
+        String onCmd(String json);
     }
 
     private final Host host;
@@ -53,7 +55,7 @@ class PatientQrServer extends Thread {
     private volatile JSONObject patient;   // {name, age, sex, phone, notes, doctor, sign, files:[{id,name,type,mime}]}
     private volatile boolean running;
     private ServerSocket server;
-    private final long openedAt = System.currentTimeMillis();
+    private volatile long lastUsed = System.currentTimeMillis();
 
     PatientQrServer(Host host, JSONObject patient) {
         super("MedicaMall-PatientQR");
@@ -68,7 +70,7 @@ class PatientQrServer extends Thread {
 
     String token() { return token; }
 
-    boolean isRunning() { return running && System.currentTimeMillis() - openedAt < TTL_MS; }
+    boolean isRunning() { return running && System.currentTimeMillis() - lastUsed < TTL_MS; }
 
     void update(JSONObject p) { patient = p; }
 
@@ -132,6 +134,7 @@ class PatientQrServer extends Thread {
                 send(out, 404, "text/plain; charset=utf-8", "الرابط انتهى. اعمل QR جديد من الجهاز.".getBytes(StandardCharsets.UTF_8));
                 return;
             }
+            lastUsed = System.currentTimeMillis(); // the link stays open while the phone is in use
             String rest = path.substring(prefix.length());
             int q = rest.indexOf('?');
             if (q >= 0) rest = rest.substring(0, q);
@@ -145,6 +148,14 @@ class PatientQrServer extends Thread {
                 new JSONObject(json); // validate
                 host.onSave(json);
                 send(out, 200, "application/json", "{\"ok\":true}".getBytes());
+            } else if ("POST".equals(method) && rest.equals("/cmd")) {
+                if (len <= 0 || len > 4096) { send(out, 413, "text/plain", "too large".getBytes()); return; }
+                byte[] body = new byte[len];
+                int r = 0;
+                while (r < len) { int n = in.read(body, r, len - r); if (n < 0) break; r += n; }
+                String json = new String(body, 0, r, StandardCharsets.UTF_8);
+                new JSONObject(json); // validate
+                send(out, 200, "application/json; charset=utf-8", host.onCmd(json).getBytes(StandardCharsets.UTF_8));
             } else if (rest.equals("/data.json")) {
                 send(out, 200, "application/json; charset=utf-8", patient.toString().getBytes(StandardCharsets.UTF_8));
             } else if (rest.startsWith("/f/")) {
@@ -234,9 +245,21 @@ class PatientQrServer extends Thread {
             + ".gal img,.gal video{width:100%;height:100%;object-fit:cover}.gal span{position:absolute;bottom:4px;left:4px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;padding:1px 6px;border-radius:6px}"
             + "button,.btn{display:block;width:100%;font:inherit;font-weight:800;border:0;border-radius:12px;padding:13px;margin-top:10px;background:#116eb5;color:#fff;text-align:center;text-decoration:none}"
             + ".wa{background:#25d366}.ghost{background:#e6f0fa;color:#0a3f7d}canvas{width:100%;height:170px;background:#fff;border:2px dashed #b9cfe4;border-radius:12px;touch-action:none}"
+            + ".ctl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.ctl button{margin:0;padding:12px 4px;font-size:14px}.big2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.big2 button{margin:0;padding:16px;font-size:17px}.red{background:#d32f2f}"
+            + ".sl{display:grid;grid-template-columns:52px 1fr 52px;align-items:center;gap:8px;margin:8px 0}.sl button{margin:0;padding:10px 0;font-size:22px;line-height:1}.sl div{text-align:center;font-size:14px;font-weight:700;color:#2b4a66}.sl b{display:block;font-size:18px;color:#0a3f7d}.on{background:#ffc233!important;color:#0a3f7d!important}"
             + ".ok{color:#1a8a3a;font-weight:800;text-align:center;margin-top:8px}.err{color:#c62828}.empty{color:#6b8299;font-size:14px}</style></head><body>"
             + "<header><b id='hName'>ملف المريض</b><small>Medica Mall Scope • متصل بالجهاز على نفس الشبكة</small></header><main>"
-            + "<div class='card'><h2>📷 الصور والفيديوهات</h2><div class='gal' id='gal'></div>"
+            + "<div class='card'><h2>🎛 التحكم في صورة المنظار</h2>"
+            + "<div class='big2'><button data-c='btnSnap'>📷 صورة</button><button class='red' data-c='btnRec' id='cRec'>⏺ تسجيل فيديو</button></div>"
+            + "<div class='ctl' style='margin-top:8px'><button class='ghost' data-c='btnFreeze' id='cFreeze'>تجميد</button><button class='ghost' data-c='btnRotate'>تدوير ⟳</button><button class='ghost' data-c='btnFlip'>ميرور ⇋</button>"
+            + "<button class='ghost' data-c='btnFlipV'>قلب ⇅</button><button class='ghost' data-c='btnWB'>⚪ وايت بالانس</button><button class='ghost' data-c='btnViewReset'>↺ افتراضي</button>"
+            + "<button class='ghost' data-c='btnMic' id='cMic'>🎤 الصوت</button><button class='ghost' data-c='dev:photo' id='cDevP'>زرار الجهاز: صورة</button><button class='ghost' data-c='dev:video' id='cDevV'>زرار الجهاز: فيديو</button></div>"
+            + "<div class='sl'><button class='ghost' data-s='sBright' data-d='-10'>−</button><div>الإضاءة<b id='v_sBright'>100</b></div><button class='ghost' data-s='sBright' data-d='10'>+</button></div>"
+            + "<div class='sl'><button class='ghost' data-s='sContrast' data-d='-10'>−</button><div>التباين<b id='v_sContrast'>100</b></div><button class='ghost' data-s='sContrast' data-d='10'>+</button></div>"
+            + "<div class='sl'><button class='ghost' data-s='sSat' data-d='-10'>−</button><div>تشبّع الألوان<b id='v_sSat'>100</b></div><button class='ghost' data-s='sSat' data-d='10'>+</button></div>"
+            + "<div class='sl'><button class='ghost' data-s='sZoom' data-d='-10'>−</button><div>التكبير<b id='v_sZoom'>100</b></div><button class='ghost' data-s='sZoom' data-d='10'>+</button></div>"
+            + "<p class='empty' id='cMsg'></p></div>"
+            + "<div id='pt'><div class='card'><h2>📷 الصور والفيديوهات</h2><div class='gal' id='gal'></div>"
             + "<p class='empty' id='galHint'>اضغط على أي ملف علشان تفتحه أو تحفظه على الموبايل، وبعدين ابعته من الموبايل.</p>"
             + "<a class='btn wa' id='wa' target='_blank' rel='noopener'>واتساب للمريض</a></div>"
             + "<div class='card'><h2>🧾 بيانات المريض</h2>"
@@ -247,7 +270,7 @@ class PatientQrServer extends Thread {
             + "<label>التشخيص / الملاحظات</label><textarea id='notes' placeholder='اكتب التشخيص هنا…'></textarea></div>"
             + "<div class='card'><h2>✍️ إمضاء الدكتور</h2><label>اسم الدكتور</label><input id='doctor'>"
             + "<label>الإمضاء (بالصباع)</label><canvas id='pad'></canvas><button class='ghost' id='clr' type='button'>مسح الإمضاء</button></div>"
-            + "<button id='save' type='button'>حفظ في ملف المريض على الجهاز</button><div id='msg'></div></main><script>"
+            + "<button id='save' type='button'>حفظ في ملف المريض على الجهاز</button></div><p class='empty' id='noPt' style='display:none;text-align:center'>مفيش مريض مفتوح على الجهاز دلوقتي. افتح جلسة مريض على البوكس واعمل QR جديد علشان تشوف ملفه.</p><div id='msg'></div></main><script>"
             + "var base=location.pathname.replace(/\\/$/,''),D={},dirty=false,signed=false;"
             + "var $=function(i){return document.getElementById(i)};"
             + "var pad=$('pad'),g=pad.getContext('2d');"
@@ -260,11 +283,22 @@ class PatientQrServer extends Thread {
             + "$('clr').onclick=function(){g.clearRect(0,0,pad.width,pad.height);dirty=true;signed=false};"
             + "function wa(){var d=String($('phone').value||'').replace(/\\D/g,'');if(d.indexOf('00')===0)d=d.slice(2);if(d.indexOf('0')===0)d='20'+d.slice(1);"
             + "$('wa').href=(d?'https://wa.me/'+d:'https://wa.me/')+'?text='+encodeURIComponent('صور الفحص – '+($('name').value||''))}"
-            + "fetch(base+'/data.json',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){D=d;"
-            + "['name','age','sex','phone','notes','doctor'].forEach(function(k){$(k).value=d[k]||''});$('hName').textContent=d.name||'ملف المريض';"
-            + "var gal=$('gal');(d.files||[]).forEach(function(f){var a=document.createElement('a');a.href=base+'/f/'+f.id+'/'+encodeURIComponent(f.name);a.target='_blank';a.setAttribute('download',f.name);"
+            + "function st(s){if(!s)return;['sBright','sContrast','sSat','sZoom'].forEach(function(k){if(s[k]!=null)$('v_'+k).textContent=s[k]});"
+            + "if(s.rec!=null){$('cRec').textContent=s.rec?'⏹ إيقاف التسجيل':'⏺ تسجيل فيديو'}if(s.freeze!=null)$('cFreeze').classList.toggle('on',!!s.freeze);"
+            + "if(s.mic!=null)$('cMic').textContent=s.mic;if(s.dev){$('cDevP').classList.toggle('on',s.dev==='photo');$('cDevV').classList.toggle('on',s.dev==='video')}"
+            + "if(s.n!=null&&D.pid&&s.n!==(D.files||[]).length)setTimeout(load,1500)}"
+            + "function cmd(o){$('cMsg').textContent='';return fetch(base+'/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(st)"
+            + ".catch(function(){$('cMsg').innerHTML=\"<span class='err'>الجهاز مش بيرد. اتأكد إن الموبايل على نفس الواي فاي، أو اعمل QR جديد.</span>\"})}"
+            + "document.querySelectorAll('[data-c]').forEach(function(b){b.onclick=function(){cmd({a:'click',id:b.getAttribute('data-c')})}});"
+            + "document.querySelectorAll('[data-s]').forEach(function(b){b.onclick=function(){cmd({a:'step',id:b.getAttribute('data-s'),d:+b.getAttribute('data-d')})}});"
+            + "setInterval(function(){if(!document.hidden)cmd({a:'state'})},4000);"
+            + "function load(){fetch(base+'/data.json',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){var first=!D.pid&&!D._l;D=d;D._l=1;"
+            + "if(!d.pid){$('pt').style.display='none';$('noPt').style.display='block';$('hName').textContent='التحكم في المنظار';return}$('pt').style.display='';$('noPt').style.display='none';"
+            + "if(first){"
+            + "['name','age','sex','phone','notes','doctor'].forEach(function(k){$(k).value=d[k]||''});fit()}$('hName').textContent=d.name||'ملف المريض';"
+            + "var gal=$('gal');gal.innerHTML='';(d.files||[]).forEach(function(f){var a=document.createElement('a');a.href=base+'/f/'+f.id+'/'+encodeURIComponent(f.name);a.target='_blank';a.setAttribute('download',f.name);"
             + "if(f.type==='photo'){var im=document.createElement('img');im.loading='lazy';im.src=a.href;a.appendChild(im)}else{var v=document.createElement('video');v.preload='metadata';v.muted=true;v.src=a.href+'#t=0.1';a.appendChild(v);var t=document.createElement('span');t.textContent='▶ فيديو';a.appendChild(t)}gal.appendChild(a)});"
-            + "if(!(d.files||[]).length){$('galHint').textContent='لسه مفيش صور للمريض ده.'}wa();fit()}).catch(function(){$('msg').innerHTML=\"<p class='err'>الرابط انتهى. اعمل QR جديد من الجهاز.</p>\"});"
+            + "$('galHint').textContent=(d.files||[]).length?'اضغط على أي ملف علشان تفتحه أو تحفظه على الموبايل، وبعدين ابعته من الموبايل.':'لسه مفيش صور للمريض ده.';wa()}).catch(function(){$('msg').innerHTML=\"<p class='err'>الرابط انتهى. اعمل QR جديد من الجهاز.</p>\"})}load();cmd({a:'state'});"
             + "$('phone').oninput=wa;$('name').oninput=wa;window.addEventListener('resize',function(){if(!dirty)fit()});"
             + "$('save').onclick=function(){var b=$('save');b.disabled=true;b.textContent='جاري الحفظ…';"
             + "var o={name:$('name').value.trim(),age:$('age').value,sex:$('sex').value,phone:$('phone').value.trim(),notes:$('notes').value,doctor:$('doctor').value.trim()};"

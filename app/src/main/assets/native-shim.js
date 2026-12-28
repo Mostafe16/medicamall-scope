@@ -490,7 +490,10 @@
   var qrStyle = function () {
     if (document.getElementById('mmQrCss')) return;
     var st = document.createElement('style'); st.id = 'mmQrCss';
-    st.textContent = '#mmQrBtn{background:#ffc233!important;color:#0a3f7d!important;border:0!important;font-weight:800!important;white-space:nowrap!important;min-height:40px!important;padding:0 16px!important;border-radius:999px!important}'
+    /* Only the QR button stays under the scope picture: the photo/record buttons, the picture tools and the
+       file buttons move to the doctor's phone (the scope's own button still takes photos/videos). */
+    st.textContent = '#mmQrBtn{flex:0 0 auto!important;width:100%!important;height:56px!important;min-height:56px!important;background:#ffc233!important;color:#0a3f7d!important;border:0!important;font-size:19px!important;font-weight:800!important;white-space:nowrap!important;border-radius:14px!important;justify-content:center!important}'
+      + 'main>section.card>.toolbar,#toolsBox,aside .actions{display:none!important}'
       + '#mmQrBtn:focus{outline:4px solid #fff!important;outline-offset:2px}'
       + '#mmQr{position:fixed;inset:0;z-index:100000;background:rgba(5,20,40,.82);display:flex;align-items:center;justify-content:center;direction:rtl;font:16px/1.5 system-ui,sans-serif}'
       + '#mmQr .box{background:#fff;border-radius:22px;padding:22px 26px;display:flex;gap:26px;align-items:center;max-width:94vw}'
@@ -519,6 +522,7 @@
     return o;
   };
   var qrPayload = async function (p) {
+    if (!p) return { pid: '', files: [] };
     var items = (await P().byPatient(p.id)).sort(function (a, b) { return a.createdAt - b.createdAt; });
     var files = [];
     for (var i = 0; i < items.length; i++) {
@@ -536,7 +540,6 @@
   var openPatientQr = async function () {
     if (!pageReady()) { N.toast('استنى لحد ما الشاشة تحمّل'); return; }
     var p = qrCurrent();
-    if (!p) { N.toast('ابدأ جلسة لمريض الأول (سجل المرضى أو مريض جديد)'); return; }
     qrShow('<div><h3>📱 ملف المريض على الموبايل</h3><p>جاري التجهيز…</p></div>');
     try {
       var r = JSON.parse(N.qrOpen(JSON.stringify(await qrPayload(p))));
@@ -544,12 +547,13 @@
         var why = r.err === 'noip' ? 'البوكس مش متوصل بشبكة واي فاي أو كابل نت.' : 'مقدرتش أشغّل الرابط. جرّب تاني.';
         qrShow('<div><h3>📱 ملف المريض على الموبايل</h3><p>' + why + '</p><button class="ghost" data-x>رجوع</button></div>');
       } else {
-        qrPid = p.id;
+        qrPid = p ? p.id : null;
         var esc = function (t) { return String(t || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
-        qrShow('<img alt="QR" src="' + r.qr + '"><div><h3>📱 ' + esc(p.name) + '</h3>'
+        qrShow('<img alt="QR" src="' + r.qr + '"><div><h3>📱 ' + (p ? esc(p.name) : 'التحكم من الموبايل') + '</h3>'
           + '<ol><li>وصّل الموبايل بنفس الواي فاي بتاع البوكس.</li><li>افتح الكاميرا وصوّر الكود.</li>'
-          + '<li>هتلاقي الصور والفيديوهات تحفظها وتشيرها، وبيانات المريض والتشخيص والإمضاء.</li><li>دوس «حفظ» على الموبايل، والبيانات تتسجّل هنا.</li></ol>'
-          + '<p class="url">' + esc(r.url) + '</p><p style="font-size:13px">الرابط شغّال نص ساعة بس، ولأي حد على نفس الشبكة معاه الكود.</p>'
+          + '<li>من الموبايل: صوّر وسجّل فيديو، وظبّط الإضاءة والتكبير والتدوير.</li>'
+          + (p ? '<li>وكمان الصور والفيديوهات تحفظها وتشيرها، وبيانات المريض والتشخيص والإمضاء، ودوس «حفظ».</li>' : '<li>افتح جلسة مريض الأول لو عايز ملفه يظهر على الموبايل.</li>') + '</ol>'
+          + '<p class="url">' + esc(r.url) + '</p><p style="font-size:13px">الرابط بيقفل لوحده لو فضل نص ساعة من غير استخدام. أي حد على نفس الشبكة معاه الكود يقدر يفتحه.</p>'
           + '<button data-x>رجوع</button><button class="ghost" data-stop>قفل الرابط</button></div>');
       }
     } catch (e) {
@@ -579,15 +583,56 @@
       N.toast('✔ اتحفظت بيانات ' + p.name + ' من الموبايل');
     } catch (e) { N.toast('مقدرتش أحفظ البيانات اللي جت من الموبايل'); }
   };
+  /* Remote control from the phone page: click a whitelisted exam-screen control or step a slider. Returns state. */
+  var QR_CLICK = { btnSnap: 1, btnRec: 1, btnFreeze: 1, btnRotate: 1, btnFlip: 1, btnFlipV: 1, btnWB: 1, btnViewReset: 1, btnMic: 1 };
+  var QR_SLIDE = { sBright: 1, sContrast: 1, sSat: 1, sZoom: 1 };
+  var qrState = function () {
+    var o = {}, el = function (i) { return document.getElementById(i); };
+    Object.keys(QR_SLIDE).forEach(function (k) { var e = el(k); if (e) o[k] = +e.value; });
+    var rec = el('btnRec'), fr = el('btnFreeze'), mic = el('btnMic');
+    if (rec) o.rec = /إيقاف|⏹|stop/i.test(rec.textContent) || rec.classList.contains('on') || rec.classList.contains('active');
+    if (fr) o.freeze = fr.classList.contains('on') || fr.classList.contains('active') || /إلغاء|فك|رجوع/.test(fr.textContent);
+    if (mic) o.mic = mic.textContent.trim();
+    var dv = document.querySelector('#devBtnSeg button.on, #devBtnSeg button.active, #devBtnSeg button[aria-pressed="true"]');
+    if (dv) o.dev = dv.getAttribute('data-b');
+    var c = el('count'); if (c) o.n = parseInt(c.textContent, 10) || 0;
+    return o;
+  };
+  var qrRefreshSoon = function () {
+    [1500, 4000].forEach(function (ms) {
+      setTimeout(async function () { try { var p = qrCurrent(); if (p) N.qrOpen(JSON.stringify(await qrPayload(p))); } catch (e) {} }, ms);
+    });
+  };
+  window.__mmQrCmd = function (json) {
+    try {
+      var d = JSON.parse(json), e;
+      if (d.a === 'click' && QR_CLICK[d.id]) {
+        e = document.getElementById(d.id); if (e) e.click();
+        if (d.id === 'btnSnap' || d.id === 'btnRec') qrRefreshSoon();
+      } else if (d.a === 'click' && /^dev:(photo|video)$/.test(d.id || '')) {
+        e = document.querySelector('#devBtnSeg button[data-b="' + d.id.slice(4) + '"]'); if (e) e.click();
+      } else if (d.a === 'step' && QR_SLIDE[d.id]) {
+        e = document.getElementById(d.id);
+        if (e) {
+          var v = Math.max(+e.min, Math.min(+e.max, (+e.value) + (+d.d || 0)));
+          e.value = v;
+          e.dispatchEvent(new Event('input', { bubbles: true }));
+          e.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      return JSON.stringify(qrState());
+    } catch (x) { return '{}'; }
+  };
   var addQrButton = function () {
     if (document.getElementById('mmQrBtn')) return;
-    var anchor = document.getElementById('btnPatients');
-    if (!anchor) return;
+    var snap = document.getElementById('btnSnap');
+    var bar = snap && snap.closest('.toolbar');
+    if (!bar) return;
     qrStyle();
     var b = document.createElement('button');
-    b.id = 'mmQrBtn'; b.type = 'button'; b.textContent = '📱 ملف المريض (QR)';
+    b.id = 'mmQrBtn'; b.type = 'button'; b.textContent = '📱 التحكم وملف المريض من الموبايل (QR)';
     b.onclick = openPatientQr;
-    anchor.parentNode.insertBefore(b, anchor);
+    bar.parentNode.insertBefore(b, bar);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addQrButton, { once: true });
   else addQrButton();

@@ -2146,6 +2146,21 @@ public class MainActivity extends Activity {
                                         "window.__mmQrSave&&window.__mmQrSave(" + org.json.JSONObject.quote(data) + ")", null);
                             });
                         }
+                        @Override public String onCmd(String data) {
+                            final String[] res = { "{}" };
+                            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                            ui.post(() -> {
+                                if (web == null) { done.countDown(); return; }
+                                web.evaluateJavascript("window.__mmQrCmd?window.__mmQrCmd(" + org.json.JSONObject.quote(data) + "):'{}'",
+                                        v -> {
+                                            try { if (v != null && v.startsWith("\"")) res[0] = new org.json.JSONArray("[" + v + "]").getString(0); }
+                                            catch (Exception ignored) { }
+                                            done.countDown();
+                                        });
+                            });
+                            try { done.await(2, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+                            return res[0];
+                        }
                     }, p);
                     if (!s.startServer()) return "{\"ok\":false,\"err\":\"port\"}";
                     qrServer = s;
