@@ -105,6 +105,54 @@ public class MainActivity extends Activity {
 
     // ---- TV / remote UI ----
     private ImageView tvPreview;
+    private FrameLayout liveFrame;
+    private android.view.TextureView tvGpu;
+    private android.view.Surface gpuSurface;
+    private volatile boolean gpuOn;
+    private volatile long gpuFrames;
+
+    private void setLiveVisible(int v) { if (liveFrame != null) liveFrame.setVisibility(v); }
+
+    /** Keep the GPU picture at the camera's aspect ratio, centred (like FIT_CENTER). */
+    private void fitGpuView() {
+        if (tvGpu == null || liveFrame == null) return;
+        int W = liveFrame.getWidth(), H = liveFrame.getHeight();
+        int w = fw > 0 ? fw : 1280, h = fh > 0 ? fh : 720;
+        if (W <= 0 || H <= 0) return;
+        int tw = W, th = (int) ((long) W * h / w);
+        if (th > H) { th = H; tw = (int) ((long) H * w / h); }
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) tvGpu.getLayoutParams();
+        if (lp.width != tw || lp.height != th) { lp.width = tw; lp.height = th; lp.gravity = Gravity.CENTER; tvGpu.setLayoutParams(lp); }
+    }
+
+    private void attachGpuSurface() {
+        ui.post(() -> {
+            if (gpuOn || cam == null || !camOpen || tvGpu == null || !tvGpu.isAvailable()) return;
+            try {
+                android.graphics.SurfaceTexture st = tvGpu.getSurfaceTexture();
+                st.setDefaultBufferSize(fw > 0 ? fw : 1280, fh > 0 ? fh : 720);
+                gpuSurface = new android.view.Surface(st);
+                cam.addSurface(gpuSurface, false);
+                gpuOn = true;
+                fitGpuView();
+                if (!nFrozen) tvPreview.setImageDrawable(null);
+                modeLog.add("preview: GPU surface");
+                // if no GPU frame shows up, go back to the CPU picture
+                final long f0 = gpuFrames;
+                ui.postDelayed(() -> { if (gpuOn && camOpen && gpuFrames == f0) { modeLog.add("GPU surface gave no frames -> CPU"); detachGpuSurface(); } }, 4000);
+            } catch (Throwable t) {
+                modeLog.add("GPU surface failed: " + t);
+                detachGpuSurface();
+            }
+        });
+    }
+
+    private void detachGpuSurface() {
+        gpuOn = false;
+        try { if (cam != null && gpuSurface != null) cam.removeSurface(gpuSurface); } catch (Throwable ignored) { }
+        try { if (gpuSurface != null) gpuSurface.release(); } catch (Throwable ignored) { }
+        gpuSurface = null;
+    }
     private ImageView photoReview;
     private boolean showingPhotoReview = false;
     private TextView tvStatus;
@@ -214,13 +262,29 @@ public class MainActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // live picture: the scope is drawn by the GPU on tvGpu (smooth 30 fps); tvPreview sits on top and is
+        // only used for a frozen frame, or for the old CPU path if the GPU surface can't be attached
+        liveFrame = new FrameLayout(this);
+        liveFrame.setBackgroundColor(Color.BLACK);
+        tvGpu = new android.view.TextureView(this);
+        tvGpu.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+            @Override public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int h) { attachGpuSurface(); }
+            @Override public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int h) { }
+            @Override public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) { detachGpuSurface(); return true; }
+            @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) { gpuFrames++; }
+        });
+        liveFrame.addView(tvGpu, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        liveFrame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitGpuView());
         tvPreview = new ImageView(this);
-        tvPreview.setBackgroundColor(Color.BLACK);
+        tvPreview.setBackgroundColor(Color.TRANSPARENT);
         tvPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        liveFrame.addView(tvPreview, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         FrameLayout.LayoutParams previewLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         previewLp.bottomMargin = dp(72);
-        root.addView(tvPreview, previewLp);
+        root.addView(liveFrame, previewLp);
 
         photoReview = new ImageView(this);
         photoReview.setBackgroundColor(Color.BLACK);
@@ -533,6 +597,8 @@ public class MainActivity extends Activity {
                 cam.startPreview();
                 camOpen = true;
                 try { Size p0 = cam.getPreviewSize(); modeLog.add("start " + sizeStr(p0)); } catch (Throwable ignored) { }
+                ui.post(MainActivity.this::fitGpuView);
+                attachGpuSurface();
                 final int probeGen = ++probeGeneration;
                 ui.postDelayed(() -> probeFasterMode(probeGen, 0), 1500);
                 updateTvStatus("المنظار متصل • " + fw + "×" + fh + " • في انتظار أول Frame");
@@ -542,6 +608,7 @@ public class MainActivity extends Activity {
             @Override
             public void onCameraClose(UsbDevice device) {
                 camOpen = false;
+                detachGpuSurface();
                 ui.post(() -> abortRecording("الكاميرا اتقفلت أثناء التسجيل • الجزء المسجّل اتحفظ لو موجود"));
                 updateTvStatus("الكاميرا اتقفلت");
                 js("closed");
@@ -806,7 +873,7 @@ public class MainActivity extends Activity {
             return;
         }
         showingPhotoReview = true;
-        tvPreview.setVisibility(View.GONE);
+        setLiveVisible(View.GONE);
         web.setVisibility(View.GONE);
         photoReview.setImageBitmap(bmp);
         photoReview.setVisibility(View.VISIBLE);
@@ -827,7 +894,7 @@ public class MainActivity extends Activity {
         showingPhotoReview = false;
         photoReview.setImageDrawable(null);
         photoReview.setVisibility(View.GONE);
-        tvPreview.setVisibility(showWebScreen ? View.GONE : View.VISIBLE);
+        setLiveVisible(showWebScreen ? View.GONE : View.VISIBLE);
         web.setVisibility(showWebScreen ? View.VISIBLE : View.GONE);
         updateTvStatus(camOpen ? "LIVE • " + fw + "×" + fh : "في انتظار المنظار");
     }
@@ -1477,7 +1544,7 @@ public class MainActivity extends Activity {
         b.append("Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(") • ").append(Build.MODEL).append(" • ").append(Build.HARDWARE).append('\n');
         b.append("camera: ").append(camOpen ? "open " + fw + "x" + fh : "closed").append(" • ").append(currentQualityMode)
          .append(" • callback FPS ").append(String.format(Locale.US, "%.1f", lastFps)).append('\n');
-        b.append("screen: ").append(showWebScreen ? "patients (web)" : "scope (native)").append('\n');
+        b.append("screen: ").append(showWebScreen ? "patients (web)" : "scope (native)").append(" • picture: ").append(gpuOn ? "GPU" : "CPU").append('\n');
         try {
             b.append("preview now: ").append(sizeStr(cam == null ? null : cam.getPreviewSize())).append('\n');
             List<Size> all = cam == null ? null : cam.getSupportedSizeList();
@@ -1518,9 +1585,12 @@ public class MainActivity extends Activity {
     /** Gray-world white balance from the picture on screen right now (works even when the scope has no USB WB control). */
     private boolean measureWhiteBalance() {
         try {
-            android.graphics.drawable.Drawable d = tvPreview == null ? null : tvPreview.getDrawable();
-            if (!(d instanceof android.graphics.drawable.BitmapDrawable)) return false;
-            Bitmap src = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            Bitmap src = null;
+            if (gpuOn && tvGpu != null && !nFrozen) src = tvGpu.getBitmap(96, 54);
+            else {
+                android.graphics.drawable.Drawable d = tvPreview == null ? null : tvPreview.getDrawable();
+                if (d instanceof android.graphics.drawable.BitmapDrawable) src = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            }
             if (src == null || src.isRecycled()) return false;
             Bitmap small = Bitmap.createScaledBitmap(src, 48, 27, true);
             long r = 0, g = 0, b = 0; int n = 0;
@@ -1555,10 +1625,16 @@ public class MainActivity extends Activity {
             m.postConcat(new android.graphics.ColorMatrix(new float[] {
                     wbR, 0, 0, 0, 0,  0, wbG, 0, 0, 0,  0, 0, wbB, 0, 0,  0, 0, 0, 1, 0 }));
         }
-        tvPreview.setColorFilter(new android.graphics.ColorMatrixColorFilter(m));
+        android.graphics.ColorMatrixColorFilter cf = new android.graphics.ColorMatrixColorFilter(m);
+        tvPreview.setColorFilter(cf);
+        if (tvGpu != null) {
+            android.graphics.Paint lp = new android.graphics.Paint();
+            lp.setColorFilter(cf);
+            tvGpu.setLayerType(View.LAYER_TYPE_HARDWARE, lp);
+        }
         float z = 1f + nZoom / 50f;                      // 1x…3x
-        tvPreview.setScaleX(z * (nMirror ? -1 : 1));
-        tvPreview.setScaleY(z * (nFlipV ? -1 : 1));
+        liveFrame.setScaleX(z * (nMirror ? -1 : 1));
+        liveFrame.setScaleY(z * (nFlipV ? -1 : 1));
     }
 
     private org.json.JSONObject nativeState() throws org.json.JSONException {
@@ -1588,7 +1664,13 @@ public class MainActivity extends Activity {
         switch (id) {
             case "btnFlip": nMirror = !nMirror; break;
             case "btnFlipV": nFlipV = !nFlipV; break;
-            case "btnFreeze": nFrozen = !nFrozen; break;
+            case "btnFreeze":
+                nFrozen = !nFrozen;
+                if (gpuOn) {
+                    if (nFrozen) { try { tvPreview.setImageBitmap(tvGpu.getBitmap()); } catch (Throwable ignored) { } }
+                    else tvPreview.setImageDrawable(null);
+                }
+                break;
             case "btnWB":
                 if (nWb) { nWb = false; wbR = wbG = wbB = 1f; }
                 else if (measureWhiteBalance()) { nWb = true; toast("⚪ وايت بالانس اتظبط على الصورة الحالية"); }
@@ -1597,7 +1679,7 @@ public class MainActivity extends Activity {
             case "btnViewReset":
                 nWb = false; wbR = wbG = wbB = 1f;
                 nBright = 50; nContrast = 50; nSat = 50; nZoom = 0; nMirror = false; nFlipV = false; nFrozen = false;
-                previewRotation = 0; tvPreview.setRotation(0);
+                previewRotation = 0; liveFrame.setRotation(0);
                 break;
             default: return false;
         }
@@ -1663,7 +1745,7 @@ public class MainActivity extends Activity {
     }
 
     private void queueTvPreview() {
-        if (showWebScreen || showingPhotoReview || tvPreview == null || nFrozen) return;
+        if (showWebScreen || showingPhotoReview || tvPreview == null || nFrozen || gpuOn) return;
         long now = SystemClock.uptimeMillis();
         if (now - lastPreviewQueued < 50) return; // ~20 fps on the TV box
         if (!previewBusy.compareAndSet(false, true)) return;
@@ -1786,7 +1868,7 @@ public class MainActivity extends Activity {
         closePhotoReview();
         showWebScreen = !showWebScreen;
         web.setVisibility(showWebScreen ? View.VISIBLE : View.GONE);
-        tvPreview.setVisibility(showWebScreen ? View.GONE : View.VISIBLE);
+        setLiveVisible(showWebScreen ? View.GONE : View.VISIBLE);
         screenButton.setText("المرضى");
 
         if (showWebScreen) {
@@ -2053,7 +2135,7 @@ public class MainActivity extends Activity {
 
     private void rotatePreview() {
         previewRotation = (previewRotation + 90) % 360;
-        tvPreview.setRotation(previewRotation);
+        liveFrame.setRotation(previewRotation);
         rotateButton.setText("تدوير " + previewRotation + "°");
     }
 
