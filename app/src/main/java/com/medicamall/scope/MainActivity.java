@@ -1260,15 +1260,12 @@ public class MainActivity extends Activity {
                     box.addView(iv, new LinearLayout.LayoutParams(side, side));
                 }
                 String name = o.optString("name");
+                t.setTextSize(19);
                 t.setText((name.isEmpty() ? "📱 التحكم من الموبايل" : "📱 " + name) + "\n\n"
                         + (hotspot != null
-                            ? "1. صوّر كود الشبكة بكاميرا الموبايل ووافق على الاتصال.\n2. صوّر الكود التاني علشان تفتح الصفحة.\n"
-                            : "1. وصّل الموبايل بنفس الواي فاي بتاع البوكس.\n2. افتح الكاميرا وصوّر الكود.\n")
-                        + "3. من الموبايل: صوّر، وسجّل فيديو، ودوّر الصورة، وافتح شاشة المرضى.\n"
-                        + (name.isEmpty() ? "4. افتح جلسة مريض لو عايز ملفه يظهر على الموبايل.\n"
-                                          : "4. وكمان صور المريض وبياناته والتشخيص والإمضاء.\n")
-                        + "\n" + o.optString("url") + "\n"
-                        + "الرابط بيقفل لوحده لو فضل نص ساعة من غير استخدام.");
+                            ? "1. صوّر كود الشبكة بالموبايل.\n2. صوّر الكود التاني.\n"
+                            : "1. الموبايل والبوكس على نفس الشبكة.\n    (مفيش شبكة؟ دوس «📶 الشبكات المتاحة»)\n2. صوّر الكود بكاميرا الموبايل.\n")
+                        + "\n" + o.optString("url"));
                 LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                 tl.setMarginStart(dp(20));
                 box.addView(t, tl);
@@ -1277,8 +1274,8 @@ public class MainActivity extends Activity {
                     .setView(box)
                     .setPositiveButton("رجوع", null)
                     .setNegativeButton("قفل الرابط", (d, w) -> { stopQr(); toast("الرابط اتقفل على الموبايل"); })
-                    .setNeutralButton(hotspot != null ? "📶 قفل شبكة البوكس" : "📶 شبكة من البوكس (من غير راوتر)",
-                            (d, w) -> { if (hotspot != null) { stopBoxHotspot(); toast("شبكة البوكس اتقفلت"); } else startBoxHotspot(); })
+                    .setNeutralButton(hotspot != null ? "📶 قفل شبكة البوكس" : "📶 الشبكات المتاحة",
+                            (d, w) -> { if (hotspot != null) { stopBoxHotspot(); toast("شبكة البوكس اتقفلت"); } else openWifiPicker(); })
                     .create();
             qrDialog.show();
         } catch (Exception e) {
@@ -1366,17 +1363,25 @@ public class MainActivity extends Activity {
         t.setText(why + "\n\n"
                 + "الحل الأسهل: هوت سبوت موبايل الدكتور\n"
                 + "1. شغّل الهوت سبوت على الموبايل.\n"
-                + "2. دوس «وصّل البوكس بالموبايل» واختار شبكة الموبايل واكتب الباسورد مرة واحدة. البوكس هيفتكرها بعد كده.\n"
-                + "3. ارجع ودوس الزرار الأصفر، وصوّر الكود من نفس الموبايل.\n"
+                + "2. دوس «📶 الشبكات المتاحة» واختار شبكة الموبايل واكتب الباسورد مرة واحدة. البوكس هيفتكرها بعد كده.\n"
+                + "3. دوس رجوع، والكود هيظهر لوحده. صوّره من نفس الموبايل.\n"
                 + "وكده الموبايل فاضل عليه نت، فالواتساب شغّال.\n\n"
                 + "أو: شغّل هوت سبوت البوكس من إعدادات أندرويد، ووصّل الموبايل بيه، وارجع دوس الزرار الأصفر.");
         qrDialog = new AlertDialog.Builder(this)
                 .setView(t)
-                .setPositiveButton("📱 وصّل البوكس بالموبايل", (d, w) -> openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS))
+                .setPositiveButton("📶 الشبكات المتاحة", (d, w) -> openWifiPicker())
                 .setNeutralButton("📶 هوت سبوت البوكس", (d, w) -> openSettings("android.settings.TETHER_SETTINGS"))
                 .setNegativeButton("رجوع", null)
                 .create();
         qrDialog.show();
+    }
+
+    /** The box's list of Wi-Fi networks; when the doctor comes back, the QR opens again by itself. */
+    private boolean reopenQrOnResume;
+    private void openWifiPicker() {
+        reopenQrOnResume = true;
+        toast("اختار شبكة (مثلاً هوت سبوت موبايلك)، وبعدين دوس رجوع");
+        openSettings(Build.VERSION.SDK_INT >= 29 ? android.provider.Settings.Panel.ACTION_WIFI : android.provider.Settings.ACTION_WIFI_SETTINGS);
     }
 
     private void openSettings(String action) {
@@ -2534,6 +2539,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (reopenQrOnResume) {
+            reopenQrOnResume = false;
+            stopQr();   // the address may have changed with the new network
+            ui.postDelayed(() -> { if (!isFinishing()) openNativeQr(); }, 2500);
+        }
         BoxMode.immersive(this);
         Updates.onResume(this);
         ui.postDelayed(() -> { if (!isFinishing()) Updates.checkAppSoon(MainActivity.this); }, 6000);
