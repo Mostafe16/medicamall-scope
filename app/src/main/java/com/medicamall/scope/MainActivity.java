@@ -1473,7 +1473,7 @@ public class MainActivity extends Activity {
     private String supportInfo() {
         StringBuilder b = new StringBuilder();
         b.append("Medica Mall Scope TV  v").append(Updates.currentVersion(this)).append('\n');
-        b.append("Android ").append(Build.VERSION.RELEASE).append(" • ").append(Build.MODEL).append(" • ").append(Build.HARDWARE).append('\n');
+        b.append("Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(") • ").append(Build.MODEL).append(" • ").append(Build.HARDWARE).append('\n');
         b.append("camera: ").append(camOpen ? "open " + fw + "x" + fh : "closed").append(" • ").append(currentQualityMode)
          .append(" • callback FPS ").append(String.format(Locale.US, "%.1f", lastFps)).append('\n');
         b.append("screen: ").append(showWebScreen ? "patients (web)" : "scope (native)").append('\n');

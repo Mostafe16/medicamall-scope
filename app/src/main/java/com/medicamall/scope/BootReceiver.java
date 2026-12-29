@@ -14,8 +14,19 @@ public class BootReceiver extends BroadcastReceiver {
                 && !"android.intent.action.QUICKBOOT_POWERON".equals(a)
                 && !"com.htc.intent.action.QUICKBOOT_POWERON".equals(a)) return;
         if (!BoxMode.autoStart(c)) return;
-        // Already the box's home screen: Android opens us itself.
-        if (BoxMode.homeMode(c) && BoxMode.isDefaultHome(c)) return;
+        // Even when Android lists Medica Mall as home, the ZR200 brings up its own launcher at boot
+        // (it reports Android 13 but looks like Android TV 9, where opening from here is allowed).
+        // Open now, and again a few seconds later in case the box's launcher came up on top.
+        final Context app = c.getApplicationContext();
+        open(app);
+        final PendingResult pr = goAsync();
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            open(app);
+            pr.finish();
+        }, 6000);
+    }
+
+    private static void open(Context c) {
         try {
             Intent open = new Intent(c, BoxMode.homeMode(c) ? HomeActivity.class : MainActivity.class);
             open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
