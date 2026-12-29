@@ -112,7 +112,22 @@ public class Updates {
     }
 
     /** Runs in the background; calls onReady when a newer exam screen was saved. */
+    /** Major version of the system WebView (Chrome), or 999 if unknown. */
+    static int webViewMajor() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.content.pm.PackageInfo p = android.webkit.WebView.getCurrentWebViewPackage();
+                if (p != null && p.versionName != null) return Integer.parseInt(p.versionName.split("\\.")[0]);
+            }
+        } catch (Throwable ignored) { }
+        return 999;
+    }
+
+    /** The site's exam page uses newer JavaScript than old box WebViews understand: keep the bundled copy there. */
+    static boolean useBundledPageOnly() { return webViewMajor() < 80; }
+
     static void checkWeb(Context c, Runnable onReady) {
+        if (useBundledPageOnly()) return;
         new Thread(() -> {
             try {
                 String page = new String(get(WEB_URL + "?v=" + System.currentTimeMillis()), StandardCharsets.UTF_8);

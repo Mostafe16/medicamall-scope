@@ -294,7 +294,7 @@ public class MainActivity extends Activity {
                 }
                 if (HOST.equals(u.getHost()) && "/assets/index.html".equals(u.getPath())) {
                     File wf = Updates.webFile(MainActivity.this);
-                    if (wf.exists()) {
+                    if (wf.exists() && !Updates.useBundledPageOnly()) {
                         try {
                             Map<String, String> hd = new HashMap<>();
                             hd.put("Cache-Control", "no-cache");
@@ -490,6 +490,11 @@ public class MainActivity extends Activity {
                     if (!resized) {
                         resized = true;
                         Size b = pickSize();
+                        if (b != null && isMjpeg(b) && b.type != UVCCamera.UVC_VS_FRAME_MJPEG) {
+                            // some descriptors report the MJPEG *format* (6); the library only streams MJPEG for 7
+                            try { b = new Size(UVCCamera.UVC_VS_FRAME_MJPEG, b.width, b.height, b.fps, new java.util.ArrayList<>()); }
+                            catch (Throwable ignored) { }
+                        }
                         if (b != null) cam.setPreviewSize(b);
                     }
                 } catch (Throwable ignored) { }
@@ -1449,6 +1454,7 @@ public class MainActivity extends Activity {
     // ---------- picture settings on the box's own scope view (phone scale 0–100, normal 50; zoom 0 = 1x) ----------
     private int nBright = 50, nContrast = 50, nSat = 50, nZoom = 0;
     private boolean nMirror, nFlipV, nFrozen;
+    private byte[] previewCopy;
 
     private void applyNativeView() {
         if (tvPreview == null) return;
@@ -1575,7 +1581,8 @@ public class MainActivity extends Activity {
                 previewBusy.set(false);
                 return;
             }
-            copy = new byte[frame.length];
+            if (previewCopy == null || previewCopy.length != frame.length) previewCopy = new byte[frame.length];
+            copy = previewCopy;   // reused: one preview conversion runs at a time (previewBusy)
             System.arraycopy(frame, 0, copy, 0, frame.length);
             w = fw;
             h = fh;

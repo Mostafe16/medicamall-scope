@@ -35,6 +35,7 @@ jobs:
       - name: Reuse stable exam screen
         env:
           WEB_URL: http://127.0.0.1:1
+          JS_TARGET: chrome66
           RETRY_SLEEP: "0"
           PREV_APK: /tmp/prev.apk
         run: python3 tools/prepare_web.py

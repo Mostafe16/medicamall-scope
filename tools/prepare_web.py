@@ -106,6 +106,25 @@ if app is None:
 
 app = inject_session_bridge(app)
 app = inject_page_api(app)
+
+
+def lower_js(html, target):
+    """Rewrite each inline <script> for an old WebView (e.g. chrome66: no ?. or ??)."""
+    import subprocess
+    out, pos, n = [], 0, 0
+    for m in re.finditer(r'<script>(.*?)</script>', html, flags=re.S):
+        res = subprocess.run(['npx', '--yes', 'esbuild@0.24.0', '--loader=js', '--target=' + target, '--charset=utf8'],
+                             input=m.group(1).encode('utf-8'), capture_output=True)
+        if res.returncode != 0:
+            sys.exit('ERROR: esbuild failed: ' + res.stderr.decode('utf-8', 'replace')[:2000])
+        out.append(html[pos:m.start(1)]); out.append(res.stdout.decode('utf-8')); pos = m.end(1); n += 1
+    out.append(html[pos:])
+    print(f'lowered {n} inline scripts to {target}')
+    return ''.join(out)
+
+
+if os.environ.get('JS_TARGET'):
+    app = lower_js(app, os.environ['JS_TARGET'])
 if '<head>' in app:
     app = app.replace('<head>', '<head><script src="native-shim.js"></script>', 1)
 else:
