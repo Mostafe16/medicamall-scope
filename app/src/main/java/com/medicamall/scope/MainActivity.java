@@ -399,7 +399,7 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(code, perms, results);
         if (code == REQ_HOTSPOT) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startBoxHotspot();
-            else toast("من غير الإذن ده البوكس مش هيقدر يعمل شبكة. استخدم نفس الراوتر.");
+            else showNoNetworkHelp("من غير الإذن ده البوكس مش هيقدر يطلّع شبكة.");
             return;
         }
         if (pendingWebPerm != null) {
@@ -1290,6 +1290,7 @@ public class MainActivity extends Activity {
     private android.net.wifi.WifiManager.LocalOnlyHotspotReservation hotspot;
     private String hotspotSsid, hotspotPass, hotspotIp;
     private java.util.Set<String> ipsBeforeHotspot;
+    private long hotspotAskedAt;
     static final int REQ_HOTSPOT = 9;
 
     private static String wifiEsc(String v) {
@@ -1309,16 +1310,21 @@ public class MainActivity extends Activity {
     }
 
     private void startBoxHotspot() {
-        if (Build.VERSION.SDK_INT < 26) { toast("الجهاز ده مش بيقدر يعمل شبكة. استخدم نفس الراوتر."); return; }
+        if (Build.VERSION.SDK_INT < 26) { showNoNetworkHelp("البوكس ده مش بيقدر يطلّع شبكة."); return; }
         String perm = Build.VERSION.SDK_INT >= 33 ? "android.permission.NEARBY_WIFI_DEVICES" : android.Manifest.permission.ACCESS_FINE_LOCATION;
         if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] { perm }, REQ_HOTSPOT);
             return;
         }
         android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
-        if (wm == null) { toast("الجهاز ده مش بيقدر يعمل شبكة. استخدم نفس الراوتر."); return; }
+        if (wm == null) { showNoNetworkHelp("البوكس ده مش بيقدر يطلّع شبكة."); return; }
         ipsBeforeHotspot = currentIps();
         updateTvStatus("جاري تشغيل شبكة البوكس…");
+        final long asked = SystemClock.uptimeMillis();
+        hotspotAskedAt = asked;
+        ui.postDelayed(() -> {   // some boxes never answer at all
+            if (hotspot == null && hotspotAskedAt == asked) showNoNetworkHelp("البوكس مردّش لما طلبت منه يطلّع شبكة.");
+        }, 15000);
         try {
             wm.startLocalOnlyHotspot(new android.net.wifi.WifiManager.LocalOnlyHotspotCallback() {
                 @Override public void onStarted(android.net.wifi.WifiManager.LocalOnlyHotspotReservation r) {
@@ -1338,12 +1344,47 @@ public class MainActivity extends Activity {
                 }
                 @Override public void onStopped() { hotspot = null; hotspotIp = null; }
                 @Override public void onFailed(int reason) {
-                    hotspot = null; hotspotIp = null;
-                    toast("البوكس ده مش بيقدر يعمل شبكة (" + reason + "). استخدم نفس الراوتر.");
+                    hotspot = null; hotspotIp = null; hotspotAskedAt = 0;
+                    showNoNetworkHelp(reason == 2 ? "الواي فاي بتاع البوكس مش بيدعم إنه يطلّع شبكة وهو شغّال كده (كود 2)."
+                            : reason == 3 ? "البوكس قافل خاصية الشبكة (كود 3)."
+                            : "البوكس مقدرش يطلّع شبكة (كود " + reason + ").");
                 }
             }, ui);
         } catch (Throwable t) {
-            toast("البوكس ده مش بيقدر يعمل شبكة. استخدم نفس الراوتر.");
+            showNoNetworkHelp("البوكس رفض يطلّع شبكة" + (t instanceof SecurityException ? " (محتاج إذن)." : "."));
+        }
+    }
+
+    /** No router and the box can't make its own network: the two ways that need no router. */
+    private void showNoNetworkHelp(String why) {
+        updateTvStatus("مفيش شبكة للموبايل");
+        if (qrDialog != null && qrDialog.isShowing()) qrDialog.dismiss();
+        TextView t = new TextView(this);
+        t.setTextSize(17);
+        t.setTextColor(0xFF14324F);
+        t.setPadding(dp(22), dp(16), dp(22), dp(4));
+        t.setText(why + "\n\n"
+                + "الحل الأسهل: هوت سبوت موبايل الدكتور\n"
+                + "1. شغّل الهوت سبوت على الموبايل.\n"
+                + "2. دوس «وصّل البوكس بالموبايل» واختار شبكة الموبايل واكتب الباسورد مرة واحدة. البوكس هيفتكرها بعد كده.\n"
+                + "3. ارجع ودوس الزرار الأصفر، وصوّر الكود من نفس الموبايل.\n"
+                + "وكده الموبايل فاضل عليه نت، فالواتساب شغّال.\n\n"
+                + "أو: شغّل هوت سبوت البوكس من إعدادات أندرويد، ووصّل الموبايل بيه، وارجع دوس الزرار الأصفر.");
+        qrDialog = new AlertDialog.Builder(this)
+                .setView(t)
+                .setPositiveButton("📱 وصّل البوكس بالموبايل", (d, w) -> openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS))
+                .setNeutralButton("📶 هوت سبوت البوكس", (d, w) -> openSettings("android.settings.TETHER_SETTINGS"))
+                .setNegativeButton("رجوع", null)
+                .create();
+        qrDialog.show();
+    }
+
+    private void openSettings(String action) {
+        try {
+            startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable t) {
+            try { startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+            catch (Throwable t2) { toast("مقدرتش أفتح الإعدادات"); }
         }
     }
 
