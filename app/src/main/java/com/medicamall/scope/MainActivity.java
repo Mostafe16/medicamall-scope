@@ -534,7 +534,7 @@ public class MainActivity extends Activity {
                 camOpen = true;
                 try { Size p0 = cam.getPreviewSize(); modeLog.add("start " + sizeStr(p0)); } catch (Throwable ignored) { }
                 final int probeGen = ++probeGeneration;
-                ui.postDelayed(() -> probeFasterMode(probeGen, 0), 6000);
+                ui.postDelayed(() -> probeFasterMode(probeGen, 0), 1500);
                 updateTvStatus("المنظار متصل • " + fw + "×" + fh + " • في انتظار أول Frame");
                 js("open");
             }
