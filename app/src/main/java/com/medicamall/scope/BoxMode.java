@@ -107,11 +107,11 @@ final class BoxMode {
                 { "com.android.tv.settings", "com.android.tv.settings.MainSettings" },
                 { "com.android.settings", "com.android.settings.Settings$AccessibilitySettingsActivity" } };
         for (String[] c : alt) if (safeStart(a, new Intent().setClassName(c[0], c[1]))) {
-            toast(a, "من الإعدادات: إمكانية الوصول / Accessibility ← «" + a.getString(R.string.mm_guard_label) + "» ← ON");
+            toast(a, "الإعدادات ← تفضيلات الجهاز / Device Preferences ← (آخر القايمة) إمكانية الوصول / Accessibility ← «" + a.getString(R.string.mm_guard_label) + "» ← ON");
             return;
         }
         if (safeStart(a, new Intent(Settings.ACTION_SETTINGS)))
-            toast(a, "من الإعدادات: إمكانية الوصول / Accessibility ← «" + a.getString(R.string.mm_guard_label) + "» ← ON");
+            toast(a, "الإعدادات ← تفضيلات الجهاز / Device Preferences ← (آخر القايمة) إمكانية الوصول / Accessibility ← «" + a.getString(R.string.mm_guard_label) + "» ← ON");
         else toast(a, "الجهاز ده مفيهوش إعدادات إمكانية الوصول");
     }
 
