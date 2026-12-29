@@ -612,7 +612,7 @@ public class MainActivity extends Activity {
                 String mode = currentQualityMode == null || currentQualityMode.isEmpty()
                         ? (fw + "×" + fh) : currentQualityMode;
                 updateTvStatus("LIVE • " + mode + " • "
-                        + String.format(Locale.US, "%.1f", lastFps) + " FPS");
+                        + String.format(Locale.US, "%.1f", lastFps) + " FPS • v" + Updates.currentVersion(this));
             }
         }
         queueTvPreview();
@@ -1442,7 +1442,7 @@ public class MainActivity extends Activity {
     private org.json.JSONObject nativeState() throws org.json.JSONException {
         org.json.JSONObject o = new org.json.JSONObject();
         o.put("sBright", nBright); o.put("sContrast", nContrast); o.put("sSat", nSat); o.put("sZoom", nZoom);
-        o.put("freeze", nFrozen); o.put("rec", videoRecording);
+        o.put("freeze", nFrozen); o.put("rec", videoRecording); o.put("mirror", nMirror); o.put("flipv", nFlipV);
         return o;
     }
 
@@ -2530,6 +2530,7 @@ public class MainActivity extends Activity {
                             try {   // the box's own scope view: report its state, not the hidden web camera's
                                 org.json.JSONObject st = new org.json.JSONObject(res[0]);
                                 st.put("box", showWebScreen ? "web" : "live");
+                                st.put("v", Updates.currentVersion(MainActivity.this));
                                 if (!showWebScreen) {
                                     org.json.JSONObject ns = nativeState();
                                     for (java.util.Iterator<String> it = ns.keys(); it.hasNext(); ) { String k = it.next(); st.put(k, ns.get(k)); }
