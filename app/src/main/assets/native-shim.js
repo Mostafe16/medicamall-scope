@@ -648,6 +648,30 @@ window.addEventListener('unhandledrejection',function(e){try{console.error('[pag
     try {
       var d = JSON.parse(json), e;
       if (d.a === 'list') { refreshList(); var st0 = qrState(); st0.list = qrList; return JSON.stringify(st0); }
+      if (d.a === 'delpt' && d.id) {
+        // delete the patient record and all its media from the box (asked and confirmed on the phone)
+        (function () {
+          var rq = indexedDB.open('besdata-scope');
+          rq.onsuccess = function () {
+            try {
+              var db = rq.result, t = db.transaction(['patients', 'media'], 'readwrite');
+              t.objectStore('patients').delete(d.id);
+              var ms = t.objectStore('media'), cur = ms.index('patientId').openCursor(IDBKeyRange.only(d.id));
+              cur.onsuccess = function () { var c = cur.result; if (c) { ms.delete(c.primaryKey); c.continue(); } };
+              t.oncomplete = function () {
+                qrList = (qrList || []).filter(function (z) { return z.id !== d.id; });
+                var open = P().current && P().current();
+                if (qrPid === d.id || (open && open.id === d.id)) {
+                  qrPid = null;
+                  try { P().store.set('patientId', ''); } catch (x) {}
+                  setTimeout(function () { location.reload(); }, 300);   // no session on a deleted file
+                } else { try { P().renderGallery && P().renderGallery(); } catch (x) {} }
+                N.toast('اتمسح ملف المريض');
+              };
+            } catch (x) {}
+          };
+        })();
+      }
       if (d.a === 'openpt' && d.id) {
         (async function () {
           try {
