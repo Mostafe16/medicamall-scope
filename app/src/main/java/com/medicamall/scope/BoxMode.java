@@ -100,8 +100,19 @@ final class BoxMode {
     static void openGuardSettings(Activity a) {
         if (HomeGuard.isEnabled(a)) { toast(a, "التثبيت متفعّل بالفعل"); return; }
         toast(a, "افتح «" + a.getString(R.string.mm_guard_label) + "» وفعّله");
-        if (!safeStart(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
-            toast(a, "الجهاز ده مفيهوش إعدادات إمكانية الوصول");
+        if (safeStart(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))) return;
+        // TV boxes often hide the direct screen: try the known Settings pages, then plain Settings
+        String[][] alt = {
+                { "com.android.tv.settings", "com.android.tv.settings.accessibility.AccessibilityActivity" },
+                { "com.android.tv.settings", "com.android.tv.settings.MainSettings" },
+                { "com.android.settings", "com.android.settings.Settings$AccessibilitySettingsActivity" } };
+        for (String[] c : alt) if (safeStart(a, new Intent().setClassName(c[0], c[1]))) {
+            toast(a, "من الإعدادات: إمكانية الوصول / Accessibility ← «" + a.getString(R.string.mm_guard_label) + "» ← ON");
+            return;
+        }
+        if (safeStart(a, new Intent(Settings.ACTION_SETTINGS)))
+            toast(a, "من الإعدادات: إمكانية الوصول / Accessibility ← «" + a.getString(R.string.mm_guard_label) + "» ← ON");
+        else toast(a, "الجهاز ده مفيهوش إعدادات إمكانية الوصول");
     }
 
 
@@ -146,8 +157,17 @@ final class BoxMode {
         if (Build.VERSION.SDK_INT < 23) return;
         if (safeStart(a, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 android.net.Uri.parse("package:" + a.getPackageName())))) return;
-        if (!safeStart(a, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)))
-            toast(a, "الجهاز ده مفيهوش الإعداد ده • استخدم «اجعل Medica Mall الشاشة الرئيسية»");
+        if (safeStart(a, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))) return;
+        String[][] alt = {
+                { "com.android.tv.settings", "com.android.tv.settings.device.apps.specialaccess.SpecialAppAccessActivity" },
+                { "com.android.tv.settings", "com.android.tv.settings.MainSettings" } };
+        for (String[] c : alt) if (safeStart(a, new Intent().setClassName(c[0], c[1]))) {
+            toast(a, "من الإعدادات: التطبيقات ← وصول خاص ← الظهور فوق التطبيقات ← Medica Mall ← ON");
+            return;
+        }
+        if (safeStart(a, new Intent(Settings.ACTION_SETTINGS)))
+            toast(a, "من الإعدادات: التطبيقات ← وصول خاص ← الظهور فوق التطبيقات ← Medica Mall ← ON");
+        else toast(a, "الجهاز ده مفيهوش الإعداد ده");
     }
 
     static void setHomeMode(Context c, boolean on) {
