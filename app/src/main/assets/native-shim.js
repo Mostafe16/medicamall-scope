@@ -89,7 +89,8 @@ window.addEventListener('unhandledrejection',function(e){try{console.error('[pag
     md.getUserMedia = function (c) { return wantsNative(c) ? nativeStream() : _gum(c); };
     md.enumerateDevices = async function () {
       var l = [];
-      try { l = await _enum(); } catch (e) {}
+      // when the scope is on USB, skip the WebView's own camera scan: on the box it runs every 2.5 s and only costs CPU
+      if (!connected()) { try { l = await _enum(); } catch (e) {} }
       if (connected()) {
         l = [{ deviceId: FAKE, groupId: 'besdata', kind: 'videoinput', label: LABEL, toJSON: function () { return this; } }].concat(Array.from(l));
       }
