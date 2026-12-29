@@ -532,6 +532,9 @@ public class MainActivity extends Activity {
                 } catch (Throwable ignored) { }
                 cam.startPreview();
                 camOpen = true;
+                try { Size p0 = cam.getPreviewSize(); modeLog.add("start " + sizeStr(p0)); } catch (Throwable ignored) { }
+                final int probeGen = ++probeGeneration;
+                ui.postDelayed(() -> probeFasterMode(probeGen, 0), 6000);
                 updateTvStatus("المنظار متصل • " + fw + "×" + fh + " • في انتظار أول Frame");
                 js("open");
             }
@@ -1421,6 +1424,52 @@ public class MainActivity extends Activity {
     }
 
     /** Support page for the phone: what a technician would otherwise read with adb. */
+    // ---- camera mode probe: the scope said MJPEG but the stream came out YUYV at ~10 fps ----
+    private final java.util.List<String> modeLog = java.util.Collections.synchronizedList(new ArrayList<>());
+    private int probeGeneration = 0;
+
+    private static String sizeStr(Size z) {
+        return z == null ? "null" : (z.width + "x" + z.height + " type " + z.type + " fps " + z.fps);
+    }
+
+    /** If the live picture stays slow, try the other MJPEG type codes and smaller MJPEG sizes, keep the fastest. */
+    private void probeFasterMode(int gen, int step) {
+        if (gen != probeGeneration || !camOpen || videoRecording || videoTransition) return;
+        Size cur = null;
+        try { cur = cam.getPreviewSize(); } catch (Throwable ignored) { }
+        modeLog.add("measured " + sizeStr(cur) + " -> " + String.format(Locale.US, "%.1f", lastFps) + " fps");
+        if (lastFps >= 18 || cur == null) return;
+        java.util.List<Size> tries = new ArrayList<>();
+        int[] types = { UVCCamera.UVC_VS_FRAME_MJPEG, UVCCamera.UVC_VS_FORMAT_MJPEG, UVCCamera.FRAME_FORMAT_MJPEG };
+        for (int t : types) tries.add(new Size(t, cur.width, cur.height, 30, new ArrayList<>()));
+        if (step >= tries.size()) {
+            modeLog.add("probe done: still slow at this size; try a smaller size from the phone");
+            return;
+        }
+        Size t = tries.get(step);
+        if (t.type == cur.type && step == 0) { probeFasterMode(gen, step + 1); return; }
+        modeLog.add("trying " + sizeStr(t));
+        try {
+            cam.stopPreview();
+            cam.setPreviewSize(t);
+            cam.startPreview();
+        } catch (Throwable e) {
+            modeLog.add("  failed: " + e.getMessage());
+            try { cam.setPreviewSize(cur); cam.startPreview(); } catch (Throwable ignored) { }
+        }
+        final Size back = cur;
+        final float before = lastFps;
+        ui.postDelayed(() -> {
+            if (gen != probeGeneration || !camOpen) return;
+            modeLog.add("  -> " + String.format(Locale.US, "%.1f", lastFps) + " fps");
+            if (lastFps >= 18) { modeLog.add("kept " + sizeStr(t)); return; }
+            if (lastFps + 1 < before || SystemClock.uptimeMillis() - lastFrameAt > 1500) {
+                try { cam.stopPreview(); cam.setPreviewSize(back); cam.startPreview(); } catch (Throwable ignored) { }
+            }
+            ui.postDelayed(() -> probeFasterMode(gen, step + 1), 3000);
+        }, 4000);
+    }
+
     private String supportInfo() {
         StringBuilder b = new StringBuilder();
         b.append("Medica Mall Scope TV  v").append(Updates.currentVersion(this)).append('\n');
@@ -1428,6 +1477,13 @@ public class MainActivity extends Activity {
         b.append("camera: ").append(camOpen ? "open " + fw + "x" + fh : "closed").append(" • ").append(currentQualityMode)
          .append(" • callback FPS ").append(String.format(Locale.US, "%.1f", lastFps)).append('\n');
         b.append("screen: ").append(showWebScreen ? "patients (web)" : "scope (native)").append('\n');
+        try {
+            b.append("preview now: ").append(sizeStr(cam == null ? null : cam.getPreviewSize())).append('\n');
+            List<Size> all = cam == null ? null : cam.getSupportedSizeList();
+            b.append("scope offers:\n");
+            if (all != null) for (Size z : all) b.append("  ").append(sizeStr(z)).append(z.fpsList != null ? " " + z.fpsList : "").append('\n');
+        } catch (Throwable e) { b.append("sizes: ").append(e).append('\n'); }
+        synchronized (modeLog) { b.append("mode probe:\n"); for (String m : modeLog) b.append("  ").append(m).append('\n'); }
         b.append("default home: ").append(BoxMode.isDefaultHome(this)).append(" • guard on: ").append(HomeGuard.isEnabled(this))
          .append(" • overlay allowed: ").append(Build.VERSION.SDK_INT >= 23 && android.provider.Settings.canDrawOverlays(this)).append('\n');
         b.append("ip: ").append(localWifiIpv4()).append(" • box hotspot: ").append(hotspot != null).append('\n');
