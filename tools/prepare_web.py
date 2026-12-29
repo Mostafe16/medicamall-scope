@@ -50,13 +50,14 @@ def inject_session_bridge(html):
 PAGE_API = r"""
 /* ---------- page helpers for the Android shim (patient file on the doctor's phone) ---------- */
 window.__mmPageApi = {
-  current: () => current, byPatient, getOne, put, fileName, S, store,
-  renderPatient: () => renderPatient()
+  current: () => current, byPatient, getOne, put, fileName, S, store, all,
+  renderPatient: () => renderPatient(),
+  open: (p) => { current = p; S.patientId = p.id; store.set('patientId', p.id); try { selected.clear(); } catch (e) {} renderPatient(); renderGallery(); }
 };
 """
 
 def inject_page_api(html):
-    if '__mmPageApi' in html:
+    if 'window.__mmPageApi' in html and 'open: (p)' in html:
         return html
     marker = '/* ---------- init ---------- */'
     if marker in html:

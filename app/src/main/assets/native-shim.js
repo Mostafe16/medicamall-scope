@@ -610,6 +610,7 @@
     var dv = document.querySelector('#devBtnSeg button.on, #devBtnSeg button.active, #devBtnSeg button[aria-pressed="true"]');
     if (dv) o.dev = dv.getAttribute('data-b');
     var c = el('count'); if (c) o.n = parseInt(c.textContent, 10) || 0;
+    var cp = qrCurrent(); o.pid = cp ? cp.id : '';
     return o;
   };
   var qrRefreshSoon = function () {
@@ -617,9 +618,32 @@
       setTimeout(async function () { try { var p = qrCurrent(); if (p) N.qrOpen(JSON.stringify(await qrPayload(p))); } catch (e) {} }, ms);
     });
   };
+  /* Saved patients for the phone (old files). IndexedDB is async, so the list is refreshed in the
+     background and the phone asks again a moment later. */
+  var qrList = null, qrListBusy = false;
+  var refreshList = async function () {
+    if (qrListBusy || !pageReady()) return;
+    qrListBusy = true;
+    try {
+      var all = (await P().all('patients')).sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); }).slice(0, 300);
+      qrList = all.map(function (p) { return { id: p.id, name: p.name || '', age: p.age || '', phone: p.phone || '', at: p.updatedAt || p.createdAt || 0 }; });
+    } catch (e) {}
+    qrListBusy = false;
+  };
   window.__mmQrCmd = function (json) {
     try {
       var d = JSON.parse(json), e;
+      if (d.a === 'list') { refreshList(); var st0 = qrState(); st0.list = qrList; return JSON.stringify(st0); }
+      if (d.a === 'openpt' && d.id) {
+        (async function () {
+          try {
+            var p = await P().getOne('patients', d.id);
+            if (!p) return;
+            P().open(p); qrPid = p.id;
+            N.qrOpen(JSON.stringify(await qrPayload(p)));
+          } catch (x) {}
+        })();
+      }
       if (d.a === 'click' && QR_CLICK[d.id]) {
         e = document.getElementById(d.id); if (e) e.click();
         if (d.id === 'btnSnap' || d.id === 'btnRec') qrRefreshSoon();
