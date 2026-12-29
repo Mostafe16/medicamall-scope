@@ -589,7 +589,7 @@ window.addEventListener('unhandledrejection',function(e){try{console.error('[pag
     } catch (e) { N.toast('مقدرتش أحفظ البيانات اللي جت من الموبايل'); }
   };
   /* Remote control from the phone page: click a whitelisted exam-screen control or step a slider. Returns state. */
-  var QR_CLICK = { btnSnap: 1, btnRec: 1, btnFreeze: 1, btnRotate: 1, btnFlip: 1, btnFlipV: 1, btnWB: 1, btnViewReset: 1, btnMic: 1 };
+  var QR_CLICK = { btnSnap: 1, btnRec: 1, btnFreeze: 1, btnRotate: 1, btnFlip: 1, btnFlipV: 1, btnWB: 1, btnStab: 1, btnViewReset: 1, btnMic: 1 };
   var QR_SLIDE = { sBright: 1, sContrast: 1, sSat: 1, sZoom: 1 };
   /* 0–100 on the phone, with the normal picture (100 on the slider) at 50; zoom starts at 0. */
   var qrPct = function (e, v) {

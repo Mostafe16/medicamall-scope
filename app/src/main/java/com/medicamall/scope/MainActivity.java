@@ -111,6 +111,53 @@ public class MainActivity extends Activity {
     private volatile boolean gpuOn;
     private volatile long gpuFrames;
 
+    // ---- software stabilization of the live picture only (saved photos/videos untouched) ----
+    private volatile boolean nStab;
+    private short[] stabPrev, stabCur;
+    private float stabPosX, stabPosY, stabSmX, stabSmY;
+    private static final int SW = 160, SH = 90, SR = 6;   // small luma grid, search radius in grid cells
+    private static final float STAB_ZOOM = 1.12f;
+
+    /** Runs on the camera callback thread with the NV21 frame. Estimates the global shift and moves the picture back. */
+    private void stabilize(byte[] f, int w, int h) {
+        if (!nStab || f == null || w <= 0 || h <= 0 || f.length < w * h) return;
+        if (stabCur == null) { stabCur = new short[SW * SH]; stabPrev = new short[SW * SH]; }
+        int sx = w / SW, sy = h / SH;
+        for (int j = 0; j < SH; j++) { int row = j * sy * w; for (int i = 0; i < SW; i++) stabCur[j * SW + i] = (short) (f[row + i * sx] & 0xff); }
+        int best = Integer.MAX_VALUE, bx = 0, by = 0;
+        for (int dy = -SR; dy <= SR; dy++) for (int dx = -SR; dx <= SR; dx++) {
+            int sad = 0;
+            for (int j = SR; j < SH - SR; j += 2) {
+                int a = j * SW, b = (j + dy) * SW + dx;
+                for (int i = SR; i < SW - SR; i += 2) sad += Math.abs(stabCur[b + i] - stabPrev[a + i]);
+                if (sad >= best) break;
+            }
+            if (sad < best) { best = sad; bx = dx; by = dy; }
+        }
+        short[] t = stabPrev; stabPrev = stabCur; stabCur = t;
+        stabPosX += bx * sx; stabPosY += by * sy;               // where the content has drifted (frame pixels)
+        stabSmX = stabSmX * 0.88f + stabPosX * 0.12f;           // the slow, intended movement
+        stabSmY = stabSmY * 0.88f + stabPosY * 0.12f;
+        float cx = stabSmX - stabPosX, cy = stabSmY - stabPosY; // cancel the fast part (tremor)
+        float mx = w * (STAB_ZOOM - 1) / 2f, my = h * (STAB_ZOOM - 1) / 2f;
+        if (Math.abs(cx) > mx) { stabPosX = stabSmX - Math.signum(cx) * mx; cx = Math.signum(cx) * mx; }
+        if (Math.abs(cy) > my) { stabPosY = stabSmY - Math.signum(cy) * my; cy = Math.signum(cy) * my; }
+        final float fx = cx, fy = cy;
+        ui.post(() -> {
+            if (!nStab || tvGpu == null) return;
+            float k = tvGpu.getWidth() / (float) Math.max(1, w) * STAB_ZOOM;
+            tvGpu.setTranslationX(fx * k); tvGpu.setTranslationY(fy * k);
+            tvPreview.setTranslationX(fx * k); tvPreview.setTranslationY(fy * k);
+        });
+    }
+
+    private void setStab(boolean on) {
+        nStab = on;
+        stabPosX = stabPosY = stabSmX = stabSmY = 0; stabPrev = null; stabCur = null;
+        float z = on ? STAB_ZOOM : 1f;
+        for (View v : new View[] { tvGpu, tvPreview }) if (v != null) { v.setScaleX(z); v.setScaleY(z); v.setTranslationX(0); v.setTranslationY(0); }
+    }
+
     private void setLiveVisible(int v) { if (liveFrame != null) liveFrame.setVisibility(v); }
 
     /** Keep the GPU picture at the camera's aspect ratio, centred (like FIT_CENTER). */
@@ -672,6 +719,7 @@ public class MainActivity extends Activity {
             if (frame == null || frame.length != n) frame = new byte[n];
             buf.get(frame, 0, n);
             seq++;
+            if (nStab) stabilize(frame, fw, fh);
             frameLock.notifyAll();
         }
 
@@ -1640,7 +1688,7 @@ public class MainActivity extends Activity {
     private org.json.JSONObject nativeState() throws org.json.JSONException {
         org.json.JSONObject o = new org.json.JSONObject();
         o.put("sBright", nBright); o.put("sContrast", nContrast); o.put("sSat", nSat); o.put("sZoom", nZoom);
-        o.put("freeze", nFrozen); o.put("rec", videoRecording); o.put("mirror", nMirror); o.put("flipv", nFlipV); o.put("wb", nWb);
+        o.put("freeze", nFrozen); o.put("rec", videoRecording); o.put("mirror", nMirror); o.put("flipv", nFlipV); o.put("wb", nWb); o.put("stab", nStab);
         return o;
     }
 
@@ -1664,6 +1712,7 @@ public class MainActivity extends Activity {
         switch (id) {
             case "btnFlip": nMirror = !nMirror; break;
             case "btnFlipV": nFlipV = !nFlipV; break;
+            case "btnStab": setStab(!nStab); break;
             case "btnFreeze":
                 nFrozen = !nFrozen;
                 if (gpuOn) {
@@ -1677,7 +1726,7 @@ public class MainActivity extends Activity {
                 else { toast("وجّه المنظار على حاجة بيضا وجرّب تاني"); }
                 break;
             case "btnViewReset":
-                nWb = false; wbR = wbG = wbB = 1f;
+                nWb = false; wbR = wbG = wbB = 1f; setStab(false);
                 nBright = 50; nContrast = 50; nSat = 50; nZoom = 0; nMirror = false; nFlipV = false; nFrozen = false;
                 previewRotation = 0; liveFrame.setRotation(0);
                 break;
