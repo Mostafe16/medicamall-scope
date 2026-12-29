@@ -66,7 +66,13 @@ final class BoxMode {
      * so open the home chooser (once per app start) until Medica Mall is the default.
      */
     static void ensureDefaultHome(Activity a) {
-        if (homeAskedThisRun || !homeMode(a) || isDefaultHome(a)) return;
+        if (homeAskedThisRun || !homeMode(a)) return;
+        if (isDefaultHome(a)) {
+            // ZR200: Android reports Medica Mall as home, yet the box's own launcher still comes up at boot.
+            // The guard (accessibility) is what reliably brings Medica Mall back there.
+            if (!HomeGuard.isEnabled(a)) { homeAskedThisRun = true; askGuard(a); }
+            return;
+        }
         homeAskedThisRun = true;
         // the home chooser was already offered on an earlier start and the box kept its own launcher:
         // offer the guard instead (works on boxes that do not let another app become the home screen)
@@ -125,7 +131,8 @@ final class BoxMode {
     private static boolean overlayAskedThisRun = false;
 
     static void ensureOpenAfterBoot(Activity a) {
-        if (overlayAskedThisRun || !autoStart(a) || isDefaultHome(a) || canOpenAfterBoot(a) || a.isFinishing()) return;
+        if (overlayAskedThisRun || !autoStart(a) || canOpenAfterBoot(a) || a.isFinishing()) return;
+        if (!HomeGuard.isEnabled(a) && isDefaultHome(a)) return;   // ask for the guard first; this one comes on a later start
         overlayAskedThisRun = true;
         new AlertDialog.Builder(a)
                 .setTitle("علشان الجهاز يفتح على Medica Mall لوحده")
