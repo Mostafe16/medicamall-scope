@@ -1415,6 +1415,33 @@ public class MainActivity extends Activity {
         stopQr();
     }
 
+    /** Support page for the phone: what a technician would otherwise read with adb. */
+    private String supportInfo() {
+        StringBuilder b = new StringBuilder();
+        b.append("Medica Mall Scope TV  v").append(Updates.currentVersion(this)).append('\n');
+        b.append("Android ").append(Build.VERSION.RELEASE).append(" • ").append(Build.MODEL).append(" • ").append(Build.HARDWARE).append('\n');
+        b.append("camera: ").append(camOpen ? "open " + fw + "x" + fh : "closed").append(" • ").append(currentQualityMode)
+         .append(" • callback FPS ").append(String.format(Locale.US, "%.1f", lastFps)).append('\n');
+        b.append("screen: ").append(showWebScreen ? "patients (web)" : "scope (native)").append('\n');
+        b.append("default home: ").append(BoxMode.isDefaultHome(this)).append(" • guard on: ").append(HomeGuard.isEnabled(this))
+         .append(" • overlay allowed: ").append(Build.VERSION.SDK_INT >= 23 && android.provider.Settings.canDrawOverlays(this)).append('\n');
+        b.append("ip: ").append(localWifiIpv4()).append(" • box hotspot: ").append(hotspot != null).append('\n');
+        try {
+            Runtime rt = Runtime.getRuntime();
+            b.append("memory: ").append((rt.totalMemory() - rt.freeMemory()) / 1048576).append("/").append(rt.maxMemory() / 1048576).append(" MB\n");
+        } catch (Throwable ignored) { }
+        b.append("\n--- recent app log ---\n");
+        try {
+            Process p = Runtime.getRuntime().exec(new String[] { "logcat", "-d", "-t", "400", "--pid=" + android.os.Process.myPid() });
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            String line;
+            java.util.ArrayDeque<String> last = new java.util.ArrayDeque<>();
+            while ((line = r.readLine()) != null) { last.add(line); if (last.size() > 250) last.poll(); }
+            for (String l : last) b.append(l).append('\n');
+        } catch (Throwable t) { b.append("log unavailable: ").append(t).append('\n'); }
+        return b.toString();
+    }
+
     private void stopQr() {
         if (qrServer != null) { qrServer.stopServer(); qrServer = null; }
     }
@@ -2508,6 +2535,7 @@ public class MainActivity extends Activity {
                                         "window.__mmQrSave&&window.__mmQrSave(" + org.json.JSONObject.quote(data) + ")", null);
                             });
                         }
+                        @Override public String diag() { return supportInfo(); }
                         @Override public String onCmd(String data) {
                             final String[] res = { "{}" };
                             final boolean[] nat = { false };

@@ -48,6 +48,8 @@ class PatientQrServer extends Thread {
         void onSave(String json);
         /** A remote-control command from the phone ({a:'click'|'step', id, d}); returns the exam screen's state as JSON. */
         String onCmd(String json);
+        /** Plain-text support info (version, FPS, home screen, recent app log). */
+        String diag();
     }
 
     private final Host host;
@@ -156,6 +158,8 @@ class PatientQrServer extends Thread {
                 String json = new String(body, 0, r, StandardCharsets.UTF_8);
                 new JSONObject(json); // validate
                 send(out, 200, "application/json; charset=utf-8", host.onCmd(json).getBytes(StandardCharsets.UTF_8));
+            } else if (rest.equals("/diag")) {
+                send(out, 200, "text/plain; charset=utf-8", host.diag().getBytes(StandardCharsets.UTF_8));
             } else if (rest.equals("/data.json")) {
                 send(out, 200, "application/json; charset=utf-8", patient.toString().getBytes(StandardCharsets.UTF_8));
             } else if (rest.startsWith("/f/")) {
@@ -280,7 +284,7 @@ class PatientQrServer extends Thread {
             + "<label>التشخيص / الملاحظات</label><textarea id='notes' placeholder='اكتب التشخيص هنا…'></textarea></div>"
             + "<div class='card'><h2>✍️ إمضاء الدكتور</h2><label>اسم الدكتور</label><input id='doctor'>"
             + "<label>الإمضاء (بالصباع)</label><canvas id='pad'></canvas><button class='ghost' id='clr' type='button'>مسح الإمضاء</button></div>"
-            + "<button id='save' type='button'>حفظ في ملف المريض على الجهاز</button></div><p class='empty' id='noPt' style='display:none;text-align:center'>مفيش مريض مفتوح على الجهاز دلوقتي. افتح جلسة مريض على البوكس واعمل QR جديد علشان تشوف ملفه.</p><div id='msg'></div></main><script>"
+            + "<button id='save' type='button'>حفظ في ملف المريض على الجهاز</button></div><p class='empty' id='noPt' style='display:none;text-align:center'>مفيش مريض مفتوح على الجهاز دلوقتي. افتح جلسة مريض على البوكس واعمل QR جديد علشان تشوف ملفه.</p><div id='msg'></div><p style='text-align:center'><a href='diag' id='diagL' style='color:#6b8299;font-size:13px'>🛠 معلومات للدعم</a></p></main><script>"
             + "var base=location.pathname.replace(/\\/$/,''),D={},dirty=false,signed=false;"
             + "var $=function(i){return document.getElementById(i)};"
             + "var pad=$('pad'),g=pad.getContext('2d');"
@@ -312,7 +316,7 @@ class PatientQrServer extends Thread {
             + "if(n.__ar==null)n.__ar=n.nodeValue.trim();if(!n.__ar)continue;var e=LANG==='en'?EN[n.__ar]:null;var v=e||n.__ar;if(n.nodeValue.trim()!==v)n.nodeValue=v}"
             + "root.querySelectorAll&&root.querySelectorAll('[placeholder]').forEach(function(x){if(x.__ph==null)x.__ph=x.getAttribute('placeholder');x.setAttribute('placeholder',LANG==='en'&&EN[x.__ph]?EN[x.__ph]:x.__ph)})}"
             + "function setLang(l){LANG=l;localStorage.setItem('mmLang',l);document.documentElement.dir=l==='en'?'ltr':'rtl';document.documentElement.lang=l;tr(document.body)}"
-            + "$('lang').onclick=function(){setLang(LANG==='en'?'ar':'en')};"
+            + "$('diagL').href=base+'/diag';$('lang').onclick=function(){setLang(LANG==='en'?'ar':'en')};"
             + "$('goPt').onclick=function(){(D.pid?$('pt'):$('newCard')).scrollIntoView({behavior:'smooth'})};"
             + "$('goRep').onclick=function(){if(!D.pid){$('newCard').scrollIntoView({behavior:'smooth'});return}$('rep').click()};"
             + "var OL=null;function olist(){var q=($('oq').value||'').trim(),b=$('olist');if(!OL){b.innerHTML=\"<p class='empty'>\"+T('جاري التحميل…')+\"</p>\";return}"

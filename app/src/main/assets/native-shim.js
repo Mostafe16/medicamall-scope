@@ -1,3 +1,6 @@
+/* mmErrLog: page errors go to the app log (support page) */
+window.addEventListener('error',function(e){try{console.error('[page error] '+e.message+' @'+(e.filename||'')+':'+(e.lineno||''))}catch(x){}});
+window.addEventListener('unhandledrejection',function(e){try{console.error('[page promise] '+(e.reason&&e.reason.message||e.reason))}catch(x){}});
 /* Medica Mall Scope – Android bridge.
    Makes the USB scope (read natively via UVC) look like a normal camera to the web app,
    and routes downloads / share / report printing / external links to Android. */
