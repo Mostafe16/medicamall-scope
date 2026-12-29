@@ -906,6 +906,7 @@ public class MainActivity extends Activity {
                         }
                         final Uri g = gallery;
                         final String e = err;
+                        ui.post(() -> rememberForOpenPatient(g, savedFile));
                         ui.post(() -> {
                             if (g != null) {
                                 updateTvStatus("تم حفظ الفيديو ✓ • Movies/MedicaMall");
@@ -2432,6 +2433,46 @@ public class MainActivity extends Activity {
         return s.isEmpty() ? "file" : s;
     }
 
+    // ---- copies of a patient's videos outside the exam page (box gallery + app backup), so deleting the patient removes them ----
+    private android.content.SharedPreferences patientMediaPrefs() { return getSharedPreferences("patient_media", MODE_PRIVATE); }
+
+    private void rememberForOpenPatient(Uri gallery, File backup) {
+        if (web == null) return;
+        web.evaluateJavascript("(function(){try{var p=window.__mmPageApi&&__mmPageApi.current();return p?p.id:''}catch(e){return ''}})()", v -> {
+            String pid = v == null ? "" : v.replace("\"", "");
+            if (pid.isEmpty() || "null".equals(pid)) return;
+            try {
+                android.content.SharedPreferences sp = patientMediaPrefs();
+                org.json.JSONArray a = new org.json.JSONArray(sp.getString(pid, "[]"));
+                if (gallery != null) a.put("uri:" + gallery);
+                if (backup != null) a.put("file:" + backup.getAbsolutePath());
+                sp.edit().putString(pid, a.toString()).apply();
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    /** Called after the patient's record was deleted on the phone. Returns how many copies were removed. */
+    int deletePatientCopies(String pid) {
+        int n = 0;
+        try {
+            android.content.SharedPreferences sp = patientMediaPrefs();
+            org.json.JSONArray a = new org.json.JSONArray(sp.getString(pid, "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                String k = a.optString(i);
+                try {
+                    if (k.startsWith("uri:")) {
+                        Uri u = Uri.parse(k.substring(4));
+                        if ("file".equals(u.getScheme())) { if (u.getPath() != null && new File(u.getPath()).delete()) n++; }
+                        else if (getContentResolver().delete(u, null, null) > 0) n++;
+                    }
+                    else if (k.startsWith("file:")) { if (new File(k.substring(5)).delete()) n++; }
+                } catch (Throwable ignored) { }
+            }
+            sp.edit().remove(pid).apply();
+        } catch (Throwable ignored) { }
+        return n;
+    }
+
     private Uri saveToGallery(File f, String mime) throws Exception {
         String name = f.getName();
         boolean img = mime != null && mime.startsWith("image/");
@@ -2608,6 +2649,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void toast(String msg) { MainActivity.this.toast(msg); }
+
+        @JavascriptInterface
+        public int deletePatientCopies(String pid) { return pid == null || pid.isEmpty() ? 0 : MainActivity.this.deletePatientCopies(pid); }
 
         /**
          * Opens (or refreshes) the patient's QR session for the doctor's phone.

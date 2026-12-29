@@ -659,6 +659,7 @@ window.addEventListener('unhandledrejection',function(e){try{console.error('[pag
               var ms = t.objectStore('media'), cur = ms.index('patientId').openCursor(IDBKeyRange.only(d.id));
               cur.onsuccess = function () { var c = cur.result; if (c) { ms.delete(c.primaryKey); c.continue(); } };
               t.oncomplete = function () {
+                try { N.deletePatientCopies && N.deletePatientCopies(d.id); } catch (x) {}
                 qrList = (qrList || []).filter(function (z) { return z.id !== d.id; });
                 var open = P().current && P().current();
                 if (qrPid === d.id || (open && open.id === d.id)) {
