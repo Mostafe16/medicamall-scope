@@ -76,12 +76,19 @@ public class Updates {
             "};\n" +
             "(function(){const q=window.__mmPendingNativeMedia||[];window.__mmPendingNativeMedia=[];q.forEach(x=>window.__mmPageImportNativeMedia(x));})();\n";
 
+    static byte[] readAll(java.io.InputStream in) throws Exception { return read(in); }
+
     static String patchExamHtml(String html) {
         if (html == null) return null;
         if (!html.contains("__mmPageImportNativeMedia")) {
             String marker = "/* ---------- init ---------- */";
             int p = html.indexOf(marker);
             if (p >= 0) html = html.substring(0, p) + SESSION_BRIDGE + html.substring(p);
+        }
+        if (html.contains("window.__mmPageApi") && !html.contains("open: (p)")) {   // older helpers: replace them
+            int a = html.indexOf("\n/* ---------- page helpers for the Android shim");
+            int b = a < 0 ? -1 : html.indexOf("\n};\n", a);
+            if (a >= 0 && b > a) html = html.substring(0, a) + html.substring(b + 4);
         }
         if (!html.contains("window.__mmPageApi")) {
             String marker = "/* ---------- init ---------- */";

@@ -621,11 +621,21 @@
   /* Saved patients for the phone (old files). IndexedDB is async, so the list is refreshed in the
      background and the phone asks again a moment later. */
   var qrList = null, qrListBusy = false;
+  var idbAllPatients = function () {   // fallback when the page helpers are older than this build
+    return new Promise(function (ok, no) {
+      var rq = indexedDB.open('besdata-scope');
+      rq.onerror = function () { no(rq.error); };
+      rq.onsuccess = function () {
+        try { var g = rq.result.transaction('patients', 'readonly').objectStore('patients').getAll();
+              g.onsuccess = function () { ok(g.result || []); }; g.onerror = function () { no(g.error); }; } catch (e) { no(e); }
+      };
+    });
+  };
   var refreshList = async function () {
-    if (qrListBusy || !pageReady()) return;
+    if (qrListBusy) return;
     qrListBusy = true;
     try {
-      var all = (await P().all('patients')).sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); }).slice(0, 300);
+      var all = (P().all ? await P().all('patients') : await idbAllPatients()).sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); }).slice(0, 300);
       qrList = all.map(function (p) { return { id: p.id, name: p.name || '', age: p.age || '', phone: p.phone || '', at: p.updatedAt || p.createdAt || 0 }; });
     } catch (e) {}
     qrListBusy = false;
@@ -650,17 +660,20 @@
       } else if (d.a === 'click' && /^dev:(photo|video)$/.test(d.id || '')) {
         e = document.querySelector('#devBtnSeg button[data-b="' + d.id.slice(4) + '"]'); if (e) e.click();
       } else if (d.a === 'newpt' && d.name) {
-        var dlg = document.getElementById('btnNewPatient');
-        if (dlg) {
-          dlg.click();
-          var f = { pName: d.name, pAge: d.age || '', pSex: d.sex || '', pPhone: d.phone || '', pNotes: d.notes || '' };
-          Object.keys(f).forEach(function (k) { var x = document.getElementById(k); if (x) x.value = String(f[k]).slice(0, 2000); });
-          var sv = document.getElementById('savePatient'); if (sv) sv.click();
-          setTimeout(function () { try { var dp = document.getElementById('dlgPatient'); if (dp && dp.open) dp.close(); } catch (x) {} }, 400);
-          setTimeout(async function () {
-            try { var cp = qrCurrent(); qrPid = cp ? cp.id : qrPid; if (cp) N.qrOpen(JSON.stringify(await qrPayload(cp))); } catch (x) {}
-          }, 700);
-        }
+        // save the patient record directly (all fields), then make it the open session
+        (async function () {
+          try {
+            var now = Date.now();
+            var p = { id: now.toString(36) + Math.random().toString(36).slice(2, 7), name: String(d.name).slice(0, 200),
+                      age: String(d.age || '').slice(0, 10), sex: String(d.sex || '').slice(0, 20), phone: String(d.phone || '').slice(0, 40),
+                      notes: String(d.notes || '').slice(0, 4000), createdAt: now, updatedAt: now };
+            await P().put('patients', p);
+            if (P().open) P().open(p);
+            qrPid = p.id; qrList = null; refreshList();
+            N.qrOpen(JSON.stringify(await qrPayload(p)));
+            N.toast('✔ مريض جديد من الموبايل: ' + p.name);
+          } catch (x) { N.toast('مقدرتش أسجّل المريض'); }
+        })();
       } else if (d.a === 'step' && QR_SLIDE[d.id]) {
         e = document.getElementById(d.id);
         if (e) {

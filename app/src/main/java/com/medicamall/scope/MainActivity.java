@@ -298,7 +298,9 @@ public class MainActivity extends Activity {
                         try {
                             Map<String, String> hd = new HashMap<>();
                             hd.put("Cache-Control", "no-cache");
-                            return new WebResourceResponse("text/html", "utf-8", 200, "OK", hd, new FileInputStream(wf));
+                            String page = Updates.patchExamHtml(new String(Updates.readAll(new FileInputStream(wf)), java.nio.charset.StandardCharsets.UTF_8));
+                            return new WebResourceResponse("text/html", "utf-8", 200, "OK", hd,
+                                    new ByteArrayInputStream(page.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                         } catch (Exception ignored) { }
                     }
                 }
@@ -1417,6 +1419,64 @@ public class MainActivity extends Activity {
         if (qrServer != null) { qrServer.stopServer(); qrServer = null; }
     }
 
+    // ---------- picture settings on the box's own scope view (phone scale 0–100, normal 50; zoom 0 = 1x) ----------
+    private int nBright = 50, nContrast = 50, nSat = 50, nZoom = 0;
+    private boolean nMirror, nFlipV, nFrozen;
+
+    private void applyNativeView() {
+        if (tvPreview == null) return;
+        float b = (nBright - 50) * 2.4f;                 // −120…+120 added to each channel
+        float c = 0.5f + nContrast / 50f * 0.5f;         // 0.5…1.5
+        android.graphics.ColorMatrix m = new android.graphics.ColorMatrix();
+        m.setSaturation(nSat / 50f);                     // 0…2
+        float t = (1 - c) * 128 + b;
+        android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix(new float[] {
+                c, 0, 0, 0, t,  0, c, 0, 0, t,  0, 0, c, 0, t,  0, 0, 0, 1, 0 });
+        m.postConcat(cm);
+        tvPreview.setColorFilter(new android.graphics.ColorMatrixColorFilter(m));
+        float z = 1f + nZoom / 50f;                      // 1x…3x
+        tvPreview.setScaleX(z * (nMirror ? -1 : 1));
+        tvPreview.setScaleY(z * (nFlipV ? -1 : 1));
+    }
+
+    private org.json.JSONObject nativeState() throws org.json.JSONException {
+        org.json.JSONObject o = new org.json.JSONObject();
+        o.put("sBright", nBright); o.put("sContrast", nContrast); o.put("sSat", nSat); o.put("sZoom", nZoom);
+        o.put("freeze", nFrozen); o.put("rec", videoRecording);
+        return o;
+    }
+
+    /** Settings commands for the scope view; returns true when handled here. */
+    private boolean nativeSetting(org.json.JSONObject c) {
+        if (showWebScreen) return false;
+        String a = c.optString("a"), id = c.optString("id");
+        if ("step".equals(a)) {
+            int d = c.optInt("d");
+            switch (id) {
+                case "sBright": nBright = Math.max(0, Math.min(100, nBright + d)); break;
+                case "sContrast": nContrast = Math.max(0, Math.min(100, nContrast + d)); break;
+                case "sSat": nSat = Math.max(0, Math.min(100, nSat + d)); break;
+                case "sZoom": nZoom = Math.max(0, Math.min(100, nZoom + d)); break;
+                default: return false;
+            }
+            applyNativeView();
+            return true;
+        }
+        if (!"click".equals(a)) return false;
+        switch (id) {
+            case "btnFlip": nMirror = !nMirror; break;
+            case "btnFlipV": nFlipV = !nFlipV; break;
+            case "btnFreeze": nFrozen = !nFrozen; break;
+            case "btnViewReset":
+                nBright = 50; nContrast = 50; nSat = 50; nZoom = 0; nMirror = false; nFlipV = false; nFrozen = false;
+                previewRotation = 0; tvPreview.setRotation(0);
+                break;
+            default: return false;
+        }
+        applyNativeView();
+        return true;
+    }
+
     /** Phone commands that belong to the box's own scope picture (not the web exam screen). */
     private String nativeCmd(String id) {
         switch (id) {
@@ -1475,7 +1535,7 @@ public class MainActivity extends Activity {
     }
 
     private void queueTvPreview() {
-        if (showWebScreen || showingPhotoReview || tvPreview == null) return;
+        if (showWebScreen || showingPhotoReview || tvPreview == null || nFrozen) return;
         long now = SystemClock.uptimeMillis();
         if (now - lastPreviewQueued < 50) return; // ~20 fps on the TV box
         if (!previewBusy.compareAndSet(false, true)) return;
@@ -1515,7 +1575,38 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** TV preview at half size for big frames: 4x less work on the box's weak CPU, so the picture stays smooth.
+     *  Saved photos and videos still use the full frame. */
+    private Bitmap nv21ToBitmapHalf(byte[] data, int width, int height) {
+        final int frameSize = width * height;
+        if (data == null || data.length < frameSize + frameSize / 2 || width <= 0 || height <= 0) return null;
+        final int ow = width / 2, oh = height / 2;
+        if (previewArgb == null || previewArgb.length != ow * oh) previewArgb = new int[ow * oh];
+        int o = 0;
+        for (int j = 0; j < oh; j++) {
+            int yRow = (j * 2) * width;
+            int uvRow = frameSize + j * width;
+            for (int i = 0; i < ow; i++, o++) {
+                int y = (data[yRow + i * 2] & 0xff) - 16;
+                if (y < 0) y = 0;
+                int uvp = uvRow + i * 2;
+                int v = (data[uvp] & 0xff) - 128;
+                int u = (data[uvp + 1] & 0xff) - 128;
+                int y1192 = 1192 * y;
+                int r = y1192 + 1634 * v;
+                int g = y1192 - 833 * v - 400 * u;
+                int b = y1192 + 2066 * u;
+                r = r < 0 ? 0 : Math.min(r, 262143);
+                g = g < 0 ? 0 : Math.min(g, 262143);
+                b = b < 0 ? 0 : Math.min(b, 262143);
+                previewArgb[o] = 0xff000000 | ((r << 6) & 0x00ff0000) | ((g >> 2) & 0x0000ff00) | ((b >> 10) & 0x000000ff);
+            }
+        }
+        return Bitmap.createBitmap(previewArgb, ow, oh, Bitmap.Config.ARGB_8888);
+    }
+
     private Bitmap nv21ToBitmap(byte[] data, int width, int height) {
+        if (width >= 1280) return nv21ToBitmapHalf(data, width, height);
         final int frameSize = width * height;
         final int need = frameSize + frameSize / 2;
         if (data == null || data.length < need || width <= 0 || height <= 0) return null;
@@ -2425,7 +2516,8 @@ public class MainActivity extends Activity {
                                 if (web == null) { done.countDown(); return; }
                                 try {
                                     org.json.JSONObject c = new org.json.JSONObject(data);
-                                    if ("click".equals(c.optString("a")) && nativeCmd(c.optString("id")) != null) nat[0] = true;
+                                    if (nativeSetting(c)) nat[0] = true;
+                                    else if ("click".equals(c.optString("a")) && nativeCmd(c.optString("id")) != null) nat[0] = true;
                                 } catch (Exception ignored) { }
                                 web.evaluateJavascript("window.__mmQrCmd?window.__mmQrCmd(" + org.json.JSONObject.quote(nat[0] ? "{\"a\":\"state\"}" : data) + "):'{}'",
                                         v -> {
@@ -2438,7 +2530,10 @@ public class MainActivity extends Activity {
                             try {   // the box's own scope view: report its state, not the hidden web camera's
                                 org.json.JSONObject st = new org.json.JSONObject(res[0]);
                                 st.put("box", showWebScreen ? "web" : "live");
-                                if (!showWebScreen) st.put("rec", videoRecording);
+                                if (!showWebScreen) {
+                                    org.json.JSONObject ns = nativeState();
+                                    for (java.util.Iterator<String> it = ns.keys(); it.hasNext(); ) { String k = it.next(); st.put(k, ns.get(k)); }
+                                }
                                 return st.toString();
                             } catch (Exception e) { return res[0]; }
                         }
