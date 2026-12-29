@@ -1511,6 +1511,34 @@ public class MainActivity extends Activity {
     private int nBright = 50, nContrast = 50, nSat = 50, nZoom = 0;
     private boolean nMirror, nFlipV, nFrozen;
     private byte[] previewCopy;
+    private boolean nWb;
+    private float wbR = 1f, wbG = 1f, wbB = 1f;
+
+    /** Gray-world white balance from the picture on screen right now (works even when the scope has no USB WB control). */
+    private boolean measureWhiteBalance() {
+        try {
+            android.graphics.drawable.Drawable d = tvPreview == null ? null : tvPreview.getDrawable();
+            if (!(d instanceof android.graphics.drawable.BitmapDrawable)) return false;
+            Bitmap src = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            if (src == null || src.isRecycled()) return false;
+            Bitmap small = Bitmap.createScaledBitmap(src, 48, 27, true);
+            long r = 0, g = 0, b = 0; int n = 0;
+            for (int y = 0; y < small.getHeight(); y++) for (int x = 0; x < small.getWidth(); x++) {
+                int c = small.getPixel(x, y);
+                int cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+                int mx = Math.max(cr, Math.max(cg, cb)), mn = Math.min(cr, Math.min(cg, cb));
+                if (mx > 245 || mx < 20) continue;          // skip blown-out and black areas
+                r += cr; g += cg; b += cb; n++;
+            }
+            if (small != src) small.recycle();
+            if (n < 50) return false;
+            float ar = r / (float) n, ag = g / (float) n, ab = b / (float) n, gray = (ar + ag + ab) / 3f;
+            wbR = clampGain(gray / Math.max(1f, ar)); wbG = clampGain(gray / Math.max(1f, ag)); wbB = clampGain(gray / Math.max(1f, ab));
+            return true;
+        } catch (Throwable t) { return false; }
+    }
+
+    private static float clampGain(float v) { return Math.max(0.6f, Math.min(1.8f, v)); }
 
     private void applyNativeView() {
         if (tvPreview == null) return;
@@ -1522,6 +1550,10 @@ public class MainActivity extends Activity {
         android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix(new float[] {
                 c, 0, 0, 0, t,  0, c, 0, 0, t,  0, 0, c, 0, t,  0, 0, 0, 1, 0 });
         m.postConcat(cm);
+        if (nWb) {
+            m.postConcat(new android.graphics.ColorMatrix(new float[] {
+                    wbR, 0, 0, 0, 0,  0, wbG, 0, 0, 0,  0, 0, wbB, 0, 0,  0, 0, 0, 1, 0 }));
+        }
         tvPreview.setColorFilter(new android.graphics.ColorMatrixColorFilter(m));
         float z = 1f + nZoom / 50f;                      // 1x…3x
         tvPreview.setScaleX(z * (nMirror ? -1 : 1));
@@ -1531,7 +1563,7 @@ public class MainActivity extends Activity {
     private org.json.JSONObject nativeState() throws org.json.JSONException {
         org.json.JSONObject o = new org.json.JSONObject();
         o.put("sBright", nBright); o.put("sContrast", nContrast); o.put("sSat", nSat); o.put("sZoom", nZoom);
-        o.put("freeze", nFrozen); o.put("rec", videoRecording); o.put("mirror", nMirror); o.put("flipv", nFlipV);
+        o.put("freeze", nFrozen); o.put("rec", videoRecording); o.put("mirror", nMirror); o.put("flipv", nFlipV); o.put("wb", nWb);
         return o;
     }
 
@@ -1556,7 +1588,13 @@ public class MainActivity extends Activity {
             case "btnFlip": nMirror = !nMirror; break;
             case "btnFlipV": nFlipV = !nFlipV; break;
             case "btnFreeze": nFrozen = !nFrozen; break;
+            case "btnWB":
+                if (nWb) { nWb = false; wbR = wbG = wbB = 1f; }
+                else if (measureWhiteBalance()) { nWb = true; toast("⚪ وايت بالانس اتظبط على الصورة الحالية"); }
+                else { toast("وجّه المنظار على حاجة بيضا وجرّب تاني"); }
+                break;
             case "btnViewReset":
+                nWb = false; wbR = wbG = wbB = 1f;
                 nBright = 50; nContrast = 50; nSat = 50; nZoom = 0; nMirror = false; nFlipV = false; nFrozen = false;
                 previewRotation = 0; tvPreview.setRotation(0);
                 break;
